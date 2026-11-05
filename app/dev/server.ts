@@ -1,0 +1,71 @@
+// Local development server: runs the real Lambda handler and a rebuilding client against
+// in-memory fakes, so no AWS account is needed. Data is lost when the process stops.
+import { addUser, objects } from "./fakes";
+import { createServer } from "node:http";
+import * as esbuild from "esbuild";
+import type { APIGatewayProxyEventV2 } from "aws-lambda";
+import { clientOptions, DEV_PUBLIC_DIR } from "../build";
+import { hashPassword } from "../server/auth";
+import { createHandler } from "../server/http";
+
+const PORT = 5174;
+const ORIGIN = process.env.CDN_URL!;
+const EMAIL = "admin@example.com";
+const PASSWORD = "local-dev-password";
+
+process.env.PUBLIC_DIR = DEV_PUBLIC_DIR;
+addUser(EMAIL, await hashPassword(PASSWORD));
+
+const ctx = await esbuild.context(clientOptions(true));
+await ctx.rebuild();
+await ctx.watch();
+
+// Stands in for S3's presigned POST endpoint.
+const handler = createHandler(async (key, contentType) => ({
+  url: `${ORIGIN}/__dev/upload`,
+  fields: { key, "Content-Type": contentType },
+}));
+
+createServer(async (req, res) => {
+  const chunks: Buffer[] = [];
+  for await (const c of req) chunks.push(c as Buffer);
+  const raw = Buffer.concat(chunks);
+  const url = new URL(req.url ?? "/", ORIGIN);
+
+  if (url.pathname === "/__dev/upload" && req.method === "POST") {
+    const form = await new Response(raw, { headers: { "content-type": req.headers["content-type"]! } }).formData();
+    const file = form.get("file") as File;
+    objects.set(String(form.get("key")), {
+      body: Buffer.from(await file.arrayBuffer()),
+      contentType: String(form.get("Content-Type")),
+      lastModified: new Date(),
+    });
+    res.writeHead(204).end();
+    return;
+  }
+
+  // Published output, resolved the way the CloudFront function does.
+  if (url.pathname.startsWith("/sites/")) {
+    const key = url.pathname.slice(1);
+    const object = objects.get(key.endsWith("/") ? `${key}index.html` : key);
+    if (!object) return void res.writeHead(404).end("Not found");
+    res.writeHead(200, { "Content-Type": object.contentType ?? "application/octet-stream" }).end(object.body);
+    return;
+  }
+
+  if (url.pathname === "/") return void res.writeHead(302, { Location: "/admin" }).end();
+
+  const result = await handler({
+    rawPath: url.pathname,
+    headers: { authorization: req.headers.authorization },
+    body: raw.length ? raw.toString() : undefined,
+    isBase64Encoded: false,
+    requestContext: { http: { method: req.method } },
+  } as unknown as APIGatewayProxyEventV2);
+
+  res.writeHead(result.statusCode ?? 200, result.headers as Record<string, string>);
+  res.end(result.isBase64Encoded ? Buffer.from(result.body ?? "", "base64") : result.body);
+}).listen(PORT, () => {
+  console.log(`\nLambdaHost editor: ${ORIGIN}/admin`);
+  console.log(`Sign in with ${EMAIL} / ${PASSWORD}\n`);
+});

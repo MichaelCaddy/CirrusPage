@@ -1,0 +1,89 @@
+// In-memory stand-ins for DynamoDB, S3 and SSM, used by `npm run dev` and the tests.
+// They replace only the clients' send() methods, so the real server code runs unchanged.
+import { S3Client } from "@aws-sdk/client-s3";
+import { SSMClient } from "@aws-sdk/client-ssm";
+import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
+
+process.env.AWS_REGION ??= "us-east-1";
+process.env.SITE_BUCKET ??= "fake-bucket";
+process.env.JWT_SECRET_PARAM ??= "/fake/jwt-secret";
+process.env.CDN_URL ??= "http://localhost:5174";
+
+export interface FakeObject {
+  body: Buffer;
+  contentType?: string;
+  lastModified: Date;
+}
+
+export const objects = new Map<string, FakeObject>();
+export const tables = new Map<string, Map<string, Record<string, any>>>();
+
+const table = (name: string) => {
+  if (!tables.has(name)) tables.set(name, new Map());
+  return tables.get(name)!;
+};
+const keyOf = (name: string, key: Record<string, any>) =>
+  name.includes("Users") ? String(key.email) : `${key.PK}|${key.SK}`;
+// Mimics DynamoDB returning copies, so code can't accidentally rely on shared references.
+const clone = <T>(v: T): T => structuredClone(v);
+
+(DynamoDBDocumentClient.prototype as any).send = async (cmd: any) => {
+  const input = cmd.input;
+  const t = table(input.TableName);
+  switch (cmd.constructor.name) {
+    case "GetCommand":
+      return { Item: clone(t.get(keyOf(input.TableName, input.Key))) };
+    case "PutCommand":
+      t.set(keyOf(input.TableName, input.Item), clone(input.Item));
+      return {};
+    case "DeleteCommand":
+      t.delete(keyOf(input.TableName, input.Key));
+      return {};
+    case "QueryCommand": {
+      const { ":pk": pk, ":sk": sk } = input.ExpressionAttributeValues;
+      const Items = [...t.values()]
+        .filter((i) => i.PK === pk && String(i.SK).startsWith(sk))
+        .sort((a, b) => String(a.SK).localeCompare(String(b.SK)))
+        .map(clone);
+      return { Items };
+    }
+  }
+  throw new Error(`Fake DynamoDB: unsupported ${cmd.constructor.name}`);
+};
+
+(S3Client.prototype as any).send = async (cmd: any) => {
+  const input = cmd.input;
+  switch (cmd.constructor.name) {
+    case "PutObjectCommand":
+      objects.set(input.Key, {
+        body: Buffer.from(input.Body),
+        contentType: input.ContentType,
+        lastModified: new Date(),
+      });
+      return {};
+    case "ListObjectsV2Command":
+      return {
+        Contents: [...objects.entries()]
+          .filter(([k]) => k.startsWith(input.Prefix))
+          .map(([Key, o]) => ({ Key, Size: o.body.length, LastModified: o.lastModified })),
+      };
+    case "DeleteObjectCommand":
+      objects.delete(input.Key);
+      return {};
+    case "DeleteObjectsCommand":
+      for (const o of input.Delete.Objects) objects.delete(o.Key);
+      return {};
+  }
+  throw new Error(`Fake S3: unsupported ${cmd.constructor.name}`);
+};
+
+(SSMClient.prototype as any).send = async () => ({ Parameter: { Value: "local-development-only-secret" } });
+
+export function addUser(email: string, passwordHash: string) {
+  table("LambdaHostUsers").set(email, { email, passwordHash });
+}
+
+export function resetFakes() {
+  objects.clear();
+  tables.clear();
+}

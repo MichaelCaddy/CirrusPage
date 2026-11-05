@@ -1,0 +1,2 @@
+# Use LF everywhere so Windows and the Linux dev container agree on file contents.
+* text=auto eol=lf

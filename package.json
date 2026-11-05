@@ -1,0 +1,13 @@
+{
+  "name": "lambdahost",
+  "private": true,
+  "workspaces": ["app"],
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "dev": "npm run dev -w app",
+    "build": "npm run build -w app",
+    "test": "npm run test -w app",
+    "test:e2e": "npm run test:e2e -w app",
+    "create-user": "npm run create-user -w app --"
+  }
+}
