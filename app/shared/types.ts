@@ -1,22 +1,81 @@
 // Shared by the server (publishing) and the client (editor + live preview).
 // Keep this folder free of Node and browser APIs.
+import type { Design } from "./design";
+import type { FontSetting, SiteStyle } from "./style";
+
+/** One cell of a table block. Either part can be blank; both show image above text. */
+export interface TableCell {
+  src: string; // image, same format as an image block's src
+  alt: string;
+  text: string; // supports the inline **bold**, *italic* and [link](url) syntax
+}
+
+/** Limits for table blocks, shared by the editor and the server. */
+export const TABLE_LIMITS = { maxColumns: 4, maxRows: 20 } as const;
+
+/**
+ * Text blocks can carry their own font. When set it holds both the font and the size, so
+ * later changes to the site's style leave that block exactly as the editor chose.
+ */
+type Styled = { font?: FontSetting };
 
 export type Block =
-  | { id: string; type: "heading"; text: string; level: 2 | 3 }
-  | { id: string; type: "paragraph"; text: string }
+  | ({ id: string; type: "heading"; text: string; level: 2 | 3 } & Styled)
+  | ({ id: string; type: "paragraph"; text: string } & Styled)
   | { id: string; type: "image"; src: string; alt: string }
-  | { id: string; type: "button"; label: string; url: string }
-  | { id: string; type: "list"; ordered: boolean; items: string[] }
-  | { id: string; type: "quote"; text: string; cite: string }
-  | { id: string; type: "divider" };
+  | ({ id: string; type: "button"; label: string; url: string } & Styled)
+  | ({ id: string; type: "list"; ordered: boolean; items: string[] } & Styled)
+  | ({ id: string; type: "quote"; text: string; cite: string } & Styled)
+  | { id: string; type: "divider" }
+  // Lays images and text out side by side. Every row has exactly `columns` cells.
+  | ({ id: string; type: "table"; columns: number; borders: boolean; rows: TableCell[][] } & Styled)
+  // A full-width banner with a background picture (or the accent colour), big heading and a button.
+  | {
+      id: string;
+      type: "cover";
+      heading: string;
+      text: string;
+      buttonLabel: string;
+      buttonUrl: string;
+      image: string;
+      height: CoverHeight;
+      align: "center" | "left";
+    };
+
+export type CoverHeight = "small" | "medium" | "large";
 
 export type BlockType = Block["type"];
+
+/** One link in the site's header menu: either one of the site's pages or any other URL. */
+export interface MenuLink {
+  id: string;
+  label: string; // blank on a page link means "use the page's title"
+  pageId?: string;
+  url?: string;
+}
+
+/**
+ * A top-level menu link, optionally with sub items shown on hover. Sub items are plain
+ * MenuLinks, so the menu can only ever be one level deep.
+ */
+export interface MenuItem extends MenuLink {
+  children?: MenuLink[];
+}
+
+/** Most items a header menu can hold, and most sub items under any one item. */
+export const MAX_MENU_ITEMS = 20;
 
 export interface SiteSettings {
   name: string;
   tagline: string;
   accentColor: string; // #rrggbb
   footerText: string;
+  /** Custom header menu shared by every page. When unset, all published pages are listed automatically. */
+  menu?: MenuItem[];
+  /** Fonts and sizes for each part of every page. When unset (or for parts it omits), defaults apply. */
+  style?: Partial<SiteStyle>;
+  /** Layout, colours and background. When unset (or for parts it omits), defaults apply. */
+  design?: Partial<Design>;
 }
 
 export interface Site extends SiteSettings {
@@ -55,9 +114,16 @@ export interface MediaItem {
   uploadedAt: string;
 }
 
-export interface NavItem {
+/** A resolved header link: a page (by slug) or an external URL. */
+export interface NavLink {
   title: string;
-  slug: string;
+  slug?: string;
+  url?: string;
+}
+
+/** A top-level header link. With neither slug nor url it is a plain label that only opens its sub items. */
+export interface NavItem extends NavLink {
+  children?: NavLink[];
 }
 
 export type BulkAction = "trash" | "restore" | "publish" | "draft" | "delete";

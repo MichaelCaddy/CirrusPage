@@ -1,14 +1,17 @@
-import { FormEvent, useState } from "react";
-import type { SiteWithBase } from "../../shared/types";
+import { FormEvent, useEffect, useState } from "react";
+import { MAX_MENU_ITEMS, type MenuItem, type MenuLink, type Page, type SiteWithBase } from "../../shared/types";
+import { autoNav } from "../../shared/render";
 import { api, errorMessage } from "../api";
 
 export function Settings({ site, onSaved }: { site: SiteWithBase; onSaved: (s: SiteWithBase) => void }) {
   const [form, setForm] = useState({
     name: site.name,
     tagline: site.tagline,
-    accentColor: site.accentColor,
     footerText: site.footerText,
   });
+  // null means "list every published page automatically".
+  const [menu, setMenu] = useState<MenuItem[] | null>(site.menu ?? null);
+  const [pages, setPages] = useState<Page[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
   const field = (k: keyof typeof form) => ({
@@ -16,12 +19,19 @@ export function Settings({ site, onSaved }: { site: SiteWithBase; onSaved: (s: S
     onChange: (e: { target: { value: string } }) => setForm({ ...form, [k]: e.target.value }),
   });
 
+  useEffect(() => {
+    api.listPages(site.id).then(
+      (all) => setPages(all.filter((p) => p.status !== "trash")),
+      (err) => setMessage({ text: errorMessage(err, "Could not load your pages"), error: true })
+    );
+  }, [site.id]);
+
   async function save(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
     setMessage(null);
     try {
-      onSaved(await api.updateSite(site.id, form));
+      onSaved(await api.updateSite(site.id, { ...form, menu }));
       setMessage({ text: "Settings saved. All pages have been republished." });
     } catch (err) {
       setMessage({ text: errorMessage(err, "Save failed"), error: true });
@@ -33,14 +43,182 @@ export function Settings({ site, onSaved }: { site: SiteWithBase; onSaved: (s: S
   return (
     <>
       <h1>Settings</h1>
-      <form className="panel stack narrow" onSubmit={save}>
-        <label>Site title<input {...field("name")} maxLength={80} required /></label>
-        <label>Tagline<input {...field("tagline")} maxLength={160} /><small className="muted">A few words shown beneath the site title.</small></label>
-        <label>Accent colour<input type="color" {...field("accentColor")} /></label>
-        <label>Footer text<input {...field("footerText")} maxLength={200} /></label>
+      <form className="stack narrow" onSubmit={save}>
+        <fieldset className="panel stack">
+          <legend>Site details</legend>
+          <label>Site title<input {...field("name")} maxLength={80} required /></label>
+          <label>Tagline<input {...field("tagline")} maxLength={160} /><small className="muted">A few words shown beneath the site title.</small></label>
+          <label>Footer text<input {...field("footerText")} maxLength={200} /></label>
+          <small className="muted">Colours, fonts and layout are on the <a href="#/design">Design</a> page.</small>
+        </fieldset>
+        <MenuEditor menu={menu} pages={pages} onChange={setMenu} />
         {message && <p role="status" className={`notice ${message.error ? "error" : "success"}`}>{message.text}</p>}
         <div><button className="primary" disabled={busy}>{busy ? "Publishing…" : "Save changes"}</button></div>
       </form>
     </>
+  );
+}
+
+const newId = () => crypto.randomUUID();
+
+function MenuEditor({ menu, pages, onChange }: {
+  menu: MenuItem[] | null;
+  pages: Page[];
+  onChange: (menu: MenuItem[] | null) => void;
+}) {
+  // Switching to custom starts from what visitors see now, so nothing disappears unexpectedly.
+  function useCustom() {
+    const bySlug = new Map(pages.map((p) => [p.slug, p]));
+    onChange(autoNav(pages).map((n) => ({ id: newId(), label: "", pageId: bySlug.get(n.slug!)!.id })));
+  }
+
+  if (menu === null) {
+    return (
+      <fieldset className="panel stack">
+        <legend>Header menu</legend>
+        <p className="muted">The menu at the top of every page lists all published pages: Home first, then A–Z.</p>
+        <div><button type="button" onClick={useCustom} disabled={!pages.length}>Customise menu</button></div>
+      </fieldset>
+    );
+  }
+
+  const newLink = (): MenuLink => ({ id: newId(), label: "", pageId: pages[0].id });
+  const swap = <T,>(list: T[], i: number, j: number) => {
+    const next = [...list];
+    [next[i], next[j]] = [next[j], next[i]];
+    return next;
+  };
+  const setItem = (i: number, item: MenuItem) => onChange(menu.map((m, j) => (j === i ? item : m)));
+  const setChildren = (i: number, children: MenuLink[]) =>
+    setItem(i, { ...menu[i], children: children.length ? children : undefined });
+
+  // Makes a top-level link (with no sub items of its own) a sub item of the link above it.
+  const indent = (i: number) => {
+    const { children: _none, ...link } = menu[i];
+    const parent = menu[i - 1];
+    onChange(menu.flatMap((m, j) =>
+      j === i ? [] : j === i - 1 ? [{ ...parent, children: [...(parent.children ?? []), link] }] : [m]
+    ));
+  };
+  // Moves a sub item back to the top level, straight after its parent.
+  const outdent = (i: number, c: number) => {
+    const parent = menu[i];
+    const children = parent.children!.filter((_, k) => k !== c);
+    onChange(menu.flatMap((m, j) =>
+      j === i ? [{ ...parent, children: children.length ? children : undefined }, parent.children![c]] : [m]
+    ));
+  };
+
+  return (
+    <fieldset className="panel stack">
+      <legend>Header menu</legend>
+      <p className="muted">
+        These links appear at the top of every page, in this order. Sub items show when visitors hover over their
+        parent link. Links to draft pages stay hidden until the page is published.
+      </p>
+      {menu.length === 0 && <p className="muted">The menu is empty, so only the site title will show.</p>}
+      <ol className="menulist">
+        {menu.map((item, i) => {
+          const children = item.children ?? [];
+          return (
+            <li key={item.id}>
+              <MenuRow
+                item={item}
+                pages={pages}
+                name={`Menu item ${i + 1}`}
+                onChange={(next) => setItem(i, { ...next, children: item.children })}
+              >
+                <button type="button" aria-label="Move up" disabled={i === 0} onClick={() => onChange(swap(menu, i, i - 1))}>↑</button>
+                <button type="button" aria-label="Move down" disabled={i === menu.length - 1} onClick={() => onChange(swap(menu, i, i + 1))}>↓</button>
+                <button
+                  type="button"
+                  aria-label="Make sub item"
+                  title={i === 0 ? "Move another link above this one first" : children.length ? "Remove its sub items first" : "Make this a sub item of the link above"}
+                  disabled={i === 0 || children.length > 0 || (menu[i - 1].children?.length ?? 0) >= MAX_MENU_ITEMS}
+                  onClick={() => indent(i)}
+                >→</button>
+                <button type="button" className="danger" aria-label="Remove link" title={children.length ? "Also removes its sub items" : "Remove"} onClick={() => onChange(menu.filter((_, j) => j !== i))}>✕</button>
+              </MenuRow>
+              {children.length > 0 && (
+                <ol className="menulist submenulist" aria-label={`Sub items of menu item ${i + 1}`}>
+                  {children.map((child, c) => (
+                    <li key={child.id}>
+                      <MenuRow
+                        item={child}
+                        pages={pages}
+                        name={`Menu item ${i + 1} sub item ${c + 1}`}
+                        onChange={(next) => setChildren(i, children.map((x, k) => (k === c ? next : x)))}
+                      >
+                        <button type="button" aria-label="Move up" disabled={c === 0} onClick={() => setChildren(i, swap(children, c, c - 1))}>↑</button>
+                        <button type="button" aria-label="Move down" disabled={c === children.length - 1} onClick={() => setChildren(i, swap(children, c, c + 1))}>↓</button>
+                        <button type="button" aria-label="Move to top level" title="Move to the top level of the menu" disabled={menu.length >= MAX_MENU_ITEMS} onClick={() => outdent(i, c)}>←</button>
+                        <button type="button" className="danger" aria-label="Remove link" onClick={() => setChildren(i, children.filter((_, k) => k !== c))}>✕</button>
+                      </MenuRow>
+                    </li>
+                  ))}
+                </ol>
+              )}
+              <button
+                type="button"
+                className="textlink addsub"
+                disabled={children.length >= MAX_MENU_ITEMS || !pages.length}
+                onClick={() => setChildren(i, [...children, newLink()])}
+              >
+                + Add sub item
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+      <div className="row">
+        <button type="button" disabled={menu.length >= MAX_MENU_ITEMS || !pages.length} onClick={() => onChange([...menu, newLink()])}>
+          Add link
+        </button>
+        <button type="button" className="textlink" onClick={() => onChange(null)}>Go back to the automatic menu</button>
+      </div>
+    </fieldset>
+  );
+}
+
+/** The fields for one link. Sub items use it too, but are never given sub item controls. */
+function MenuRow({ item, pages, name, onChange, children }: {
+  item: MenuLink;
+  pages: Page[];
+  name: string;
+  onChange: (item: MenuLink) => void;
+  children: React.ReactNode;
+}) {
+  const page = item.pageId ? pages.find((p) => p.id === item.pageId) : undefined;
+  const update = (changes: Partial<MenuLink>) => onChange({ ...item, ...changes });
+  return (
+    <div className="menuitem" role="group" aria-label={name}>
+      <div className="menufields">
+        <label>Links to
+          <select
+            value={item.pageId ?? ""}
+            onChange={(e) => update(e.target.value ? { pageId: e.target.value, url: undefined } : { pageId: undefined, url: "" })}
+          >
+            {pages.map((p) => <option key={p.id} value={p.id}>{p.title}{p.status === "draft" ? " (draft)" : ""}</option>)}
+            {item.pageId && !page && <option value={item.pageId}>(deleted page)</option>}
+            <option value="">Custom link…</option>
+          </select>
+        </label>
+        {!item.pageId && (
+          <label>Web address
+            <input value={item.url ?? ""} onChange={(e) => update({ url: e.target.value })} placeholder="https://" maxLength={500} required />
+          </label>
+        )}
+        <label>Label
+          <input
+            value={item.label}
+            onChange={(e) => update({ label: e.target.value })}
+            placeholder={page?.title ?? ""}
+            maxLength={60}
+            required={!item.pageId}
+          />
+        </label>
+      </div>
+      <div className="menuactions">{children}</div>
+    </div>
   );
 }

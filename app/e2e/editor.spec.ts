@@ -40,11 +40,13 @@ async function signIn(page: Page) {
   await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
 }
 
-/** Signs in and creates a new website, leaving it selected. Returns its public address. */
-async function newSite(page: Page) {
+/** Signs in and creates a new blank website, leaving it selected. Returns its public address. */
+async function newSite(page: Page, template?: string) {
   await signIn(page);
   await page.goto("/admin#/sites");
-  await page.getByLabel("Website name").fill(`Site ${randomUUID().slice(0, 8)}`);
+  await page.getByLabel("Your business name").fill(`Site ${randomUUID().slice(0, 8)}`);
+  if (template) await page.getByRole("button", { name: `Use this design: ${template}` }).click();
+  else await page.getByLabel("Or start with a blank site").check();
   await page.getByRole("button", { name: "Create website" }).click();
   await expect(page.getByRole("button", { name: "Create website" })).toBeHidden();
   return (await page.getByRole("link", { name: "Visit site" }).getAttribute("href"))!;
@@ -184,4 +186,162 @@ test("uploads an image and publishes it", async ({ page }) => {
   const image = live.getByRole("img", { name: "A single dot" });
   await expect(image).toBeVisible();
   await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1); // really loaded
+});
+
+test("lays out images and text side by side in a table", async ({ page }) => {
+  await newSite(page);
+  await startPage(page, "Services");
+  await addBlock(page, "Table");
+  await page.getByLabel("Show borders").check();
+  await page.getByRole("button", { name: "Add image" }).first().click();
+  await page.locator('input[type="file"]').first().setInputFiles({ name: "dot.png", mimeType: "image/png", buffer: PNG });
+  await page.getByLabel("Row 1 column 1 image description").fill("A single dot");
+  await page.getByLabel("Row 1 column 2 text").fill("Design work");
+  await page.getByRole("button", { name: "+ Add row" }).click();
+  await page.getByLabel("Row 2 column 1 text").fill("Hosting");
+  await page.getByLabel("Columns").selectOption("3");
+  await page.getByLabel("Row 2 column 3 text").fill("Support");
+
+  await page.getByRole("button", { name: "Publish" }).click();
+  await expect(page.getByRole("button", { name: "Update" })).toBeVisible();
+
+  const live = await openLivePage(page);
+  await expect(live.locator(".table.cols-3.bordered .cell")).toHaveCount(6);
+  const image = live.getByRole("img", { name: "A single dot" });
+  const text = live.getByText("Design work");
+  await expect(image).toBeVisible();
+  // Side by side on a desktop-width window: the text sits to the right of the image.
+  const [a, b] = [await image.boundingBox(), await text.boundingBox()];
+  expect(b!.x).toBeGreaterThan(a!.x + a!.width);
+  await expect(live.getByText("Support")).toBeVisible();
+});
+
+test("site style applies to every page but not to blocks with their own font", async ({ page }) => {
+  await newSite(page);
+  const setBodyFont = async (font: string) => {
+    await page.getByRole("navigation").getByRole("link", { name: "Design" }).click();
+    await page.getByRole("tab", { name: "Fonts" }).click();
+    await page.getByRole("combobox", { name: "Body text font" }).selectOption({ label: font });
+    await page.getByRole("button", { name: "Save design" }).click();
+    await expect(page.getByRole("status")).toHaveText("Design saved. All pages have been republished.");
+  };
+  await setBodyFont("Verdana");
+
+  await startPage(page, "Fonts");
+  await addBlock(page, "Paragraph");
+  await page.getByRole("textbox", { name: "Paragraph", exact: true }).fill("Follows the site");
+  await addBlock(page, "Paragraph");
+  await page.getByRole("textbox", { name: "Paragraph", exact: true }).last().fill("Has its own font");
+  await page.getByLabel("Custom font").check();
+  await expect(page.getByRole("combobox", { name: "Font", exact: true })).toHaveValue("verdana"); // starts from the site style
+  await page.getByRole("combobox", { name: "Font", exact: true }).selectOption({ label: "Courier (monospace)" });
+  await page.getByLabel("Size (px)").fill("24");
+  await page.getByRole("button", { name: "Publish" }).click();
+  await expect(page.getByRole("button", { name: "Update" })).toBeVisible();
+  await page.getByRole("link", { name: "←" }).click();
+
+  await setBodyFont("Times");
+
+  await page.getByRole("navigation").getByRole("link", { name: "Pages" }).click();
+  await page.getByRole("link", { name: "Fonts", exact: true }).click();
+  const live = await openLivePage(page);
+  const font = (text: string) =>
+    live.getByText(text).evaluate((el) => [getComputedStyle(el).fontFamily, getComputedStyle(el).fontSize]);
+  expect((await font("Follows the site"))[0]).toContain("Times New Roman");
+  expect(await font("Has its own font")).toEqual(['"Courier New", Courier, monospace', "24px"]);
+});
+
+test("header menu shows sub items when hovering their parent", async ({ page }) => {
+  await newSite(page);
+  for (const title of ["Services", "Design"]) {
+    await startPage(page, title);
+    await page.getByRole("button", { name: "Publish" }).click();
+    await expect(page.getByRole("button", { name: "Update" })).toBeVisible();
+    await page.getByRole("link", { name: "←" }).click();
+  }
+
+  await page.getByRole("navigation").getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Customise menu" }).click(); // Home, Design, Services
+  const item = (n: string) => page.getByRole("group", { name: n, exact: true });
+  await item("Menu item 3").getByRole("button", { name: "Move up" }).click(); // Home, Services, Design
+  await item("Menu item 3").getByRole("button", { name: "Make sub item" }).click(); // Design under Services
+  await expect(item("Menu item 2 sub item 1").getByRole("combobox", { name: "Links to" })).toHaveValue(/.+/);
+  // Sub items have no way to add sub items of their own.
+  await expect(item("Menu item 2 sub item 1").getByRole("button", { name: "Make sub item" })).toHaveCount(0);
+  await page.getByRole("button", { name: "+ Add sub item" }).nth(1).click();
+  await item("Menu item 2 sub item 2").getByRole("combobox", { name: "Links to" }).selectOption({ label: "Custom link…" });
+  await item("Menu item 2 sub item 2").getByLabel("Web address").fill("https://example.com/blog");
+  await item("Menu item 2 sub item 2").getByLabel("Label").fill("Blog");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByRole("status")).toHaveText("Settings saved. All pages have been republished.");
+
+  const [live] = await Promise.all([page.waitForEvent("popup"), page.getByRole("link", { name: "Visit site" }).click()]);
+  const nav = live.getByRole("navigation");
+  const design = nav.getByRole("link", { name: "Design" });
+  await expect(design).toBeHidden();
+  await nav.getByRole("link", { name: "Services" }).hover();
+  await expect(design).toBeVisible();
+  await expect(nav.getByRole("link", { name: "Blog" })).toBeVisible();
+  await design.click();
+  await expect(live).toHaveURL(/\/design\/$/);
+});
+
+test("creates a one-page café site from a template and the menu scrolls to sections", async ({ page }) => {
+  await newSite(page, "Café & Restaurant");
+  const [live] = await Promise.all([page.waitForEvent("popup"), page.getByRole("link", { name: "Visit site" }).click()]);
+  await expect(live.getByRole("heading", { name: /^Welcome to Site / })).toBeVisible();
+  await live.getByRole("navigation").getByRole("link", { name: "Visit us" }).click();
+  await expect(live).toHaveURL(/#visit$/);
+  await expect(live.getByRole("heading", { name: "Opening hours" })).toBeInViewport();
+  await expect(live.getByRole("link", { name: "Call us now" })).toHaveAttribute("href", /^tel:/);
+  // The banner button points at the menu section.
+  await live.getByRole("link", { name: "See our menu" }).click();
+  await expect(live).toHaveURL(/#menu$/);
+});
+
+test("tries a template look on the Design page, previews it and publishes", async ({ page }) => {
+  await newSite(page);
+  await page.getByRole("navigation").getByRole("link", { name: "Design" }).click();
+  const preview = page.frameLocator('iframe[title="Design preview"]');
+  await page.getByRole("button", { name: "Try this look: Fitness & Wellness" }).click();
+  await expect(page.getByText("Unsaved changes")).toBeVisible();
+  // The preview shows the dark theme straight away, before anything is saved.
+  await expect.poll(() => preview.locator("body").evaluate((b) => getComputedStyle(b).backgroundColor)).toBe("rgb(15, 23, 42)");
+
+  await page.getByRole("tab", { name: "Layout" }).click();
+  await page.getByLabel("Separate pages").check();
+  await page.getByRole("tab", { name: "Colours & background" }).click();
+  await page.getByLabel("Text", { exact: true }).fill("#111111"); // dark text on a dark page
+  await expect(page.getByText("Text may be hard to read on the page background.")).toBeVisible();
+  await page.getByRole("button", { name: "Undo changes" }).click();
+  await expect(page.getByText("Unsaved changes")).toBeHidden();
+
+  await page.getByRole("tab", { name: "Templates" }).click();
+  await page.getByRole("button", { name: "Try this look: Trades & Home Services" }).click();
+  await page.getByRole("button", { name: "Save design" }).click();
+  await expect(page.getByRole("status")).toHaveText("Design saved. All pages have been republished.");
+  const [live] = await Promise.all([page.waitForEvent("popup"), page.getByRole("link", { name: "Visit site" }).click()]);
+  await expect.poll(() => live.locator("header").evaluate((h) => getComputedStyle(h).backgroundColor)).toBe("rgb(17, 24, 39)");
+});
+
+test("adds a cover banner whose button links to another page", async ({ page }) => {
+  await newSite(page);
+  await startPage(page, "Contact");
+  await page.getByRole("button", { name: "Publish" }).click();
+  await expect(page.getByRole("button", { name: "Update" })).toBeVisible();
+  await page.getByRole("link", { name: "←" }).click();
+
+  await startPage(page, "Offers");
+  await addBlock(page, "Cover banner");
+  await page.getByLabel("Banner heading").fill("Spring sale");
+  await page.getByLabel("Banner text").fill("20% off everything");
+  await page.getByLabel("Banner button text").fill("Ask us");
+  await page.getByRole("combobox", { name: "Links to" }).selectOption({ label: "Contact" });
+  await page.getByRole("button", { name: "Publish" }).click();
+  await expect(page.getByRole("button", { name: "Update" })).toBeVisible();
+
+  const live = await openLivePage(page);
+  await expect(live.getByRole("heading", { name: "Spring sale" })).toBeVisible();
+  await live.getByRole("link", { name: "Ask us" }).click();
+  await expect(live).toHaveURL(/\/contact\/$/);
 });

@@ -1,10 +1,19 @@
-import type { Block, NavItem, Page, SiteSettings } from "./types";
+import { patternCss, patternSize, resolveDesign, rgba, WIDTHS, type Design } from "./design";
+import { fontCss, resolveStyle, type SiteStyle } from "./style";
+import type { Block, MenuItem, MenuLink, NavItem, NavLink, Page, SiteSettings, TableCell } from "./types";
 
 export interface RenderOptions {
   /** URL prefix the site is served under, e.g. "https://cdn.example.com/sites/abc". */
   base: string;
   /** In the editor preview, navigation links are inert. */
   preview?: boolean;
+  /**
+   * One-page layout only: the other pages to show as sections after the home page's own
+   * content, in menu order.
+   */
+  sections?: Pick<Page, "title" | "slug" | "blocks">[];
+  /** Set by renderPage: the address of one of the site's pages, for "page:<slug>" links. */
+  pageHref?: (slug: string) => string;
 }
 
 const ENTITIES: Record<string, string> = {
@@ -17,10 +26,27 @@ const ENTITIES: Record<string, string> = {
 
 export const escapeHtml = (s: string): string => s.replace(/[&<>"']/g, (c) => ENTITIES[c]);
 
-// Only allow http(s), mailto, root-relative and in-page links. Blocks javascript: and data: URLs.
+/** Links editors may use: web, email, phone (tap to call), site-relative and in-page. */
+export const SAFE_LINK = /^(https?:\/\/|mailto:|tel:|\/|#)/i;
+
+// Blocks javascript:, data: and other schemes that could run code.
 const safeUrl = (u: string): string => {
   const t = u.trim();
-  return /^(https?:\/\/|mailto:|\/|#)/i.test(t) ? t : "#";
+  return SAFE_LINK.test(t) ? t : "#";
+};
+
+/** A button link: "page:<slug>" points at one of the site's own pages, whatever the layout. */
+const blockUrl = (u: string, o: RenderOptions): string => {
+  const m = /^page:([a-z0-9-]+)$/.exec(u.trim());
+  if (m) return o.pageHref ? o.pageHref(m[1]) : "#";
+  return safeUrl(u);
+};
+
+/** An image address that is safe inside CSS url(""), or "" when it isn't. */
+const cssImage = (src: string, base: string): string => {
+  if (!src) return "";
+  const url = mediaUrl(src, base);
+  return url !== "#" && /^[\w\-./:%?=&~+,;@]+$/.test(url) ? url : "";
 };
 
 const safeColor = (c: string): string => (/^#[0-9a-f]{6}$/i.test(c) ? c : "#2563eb");
@@ -39,60 +65,145 @@ export const inline = (s: string): string =>
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     .replace(/\*([^*]+)\*/g, "<em>$1</em>");
 
+const multiline = (text: string, attrs = ""): string =>
+  text
+    .split(/\n{2,}/)
+    .filter((p) => p.trim())
+    .map((p) => `<p${attrs}>${inline(p).replace(/\n/g, "<br>")}</p>`)
+    .join("\n");
+
+/** A block's own font as a style attribute, or nothing when it follows the site style. */
+const fontAttr = (b: Block): string =>
+  "font" in b && b.font ? ` style="${escapeHtml(fontCss(b.font))}"` : "";
+
+const isEmptyCell = (c: TableCell) => !c.src && !c.text.trim();
+
+function renderCell(c: TableCell, o: RenderOptions): string {
+  const img = c.src
+    ? `<img src="${escapeHtml(mediaUrl(c.src, o.base))}" alt="${escapeHtml(c.alt)}" loading="lazy">`
+    : "";
+  return `<div class="cell">${img}${multiline(c.text)}</div>`;
+}
+
 function renderBlock(b: Block, o: RenderOptions): string {
+  const s = fontAttr(b);
   switch (b.type) {
     case "heading": {
       const level = b.level === 3 ? 3 : 2;
-      return `<h${level}>${escapeHtml(b.text)}</h${level}>`;
+      return `<h${level}${s}>${escapeHtml(b.text)}</h${level}>`;
     }
     case "paragraph":
-      return b.text
-        .split(/\n{2,}/)
-        .filter((p) => p.trim())
-        .map((p) => `<p>${inline(p).replace(/\n/g, "<br>")}</p>`)
-        .join("\n");
+      return multiline(b.text, s);
     case "image":
       if (!b.src) return "";
       return `<figure><img src="${escapeHtml(mediaUrl(b.src, o.base))}" alt="${escapeHtml(b.alt)}" loading="lazy"></figure>`;
     case "button":
-      return `<p><a class="btn" href="${escapeHtml(safeUrl(b.url))}">${escapeHtml(b.label)}</a></p>`;
+      return `<p><a class="btn" href="${escapeHtml(blockUrl(b.url, o))}"${s}>${escapeHtml(b.label)}</a></p>`;
     case "list": {
       const tag = b.ordered ? "ol" : "ul";
       const items = b.items.filter((i) => i.trim()).map((i) => `<li>${inline(i)}</li>`).join("");
-      return items ? `<${tag}>${items}</${tag}>` : "";
+      return items ? `<${tag}${s}>${items}</${tag}>` : "";
     }
     case "quote":
       if (!b.text.trim()) return "";
-      return `<blockquote><p>${inline(b.text).replace(/\n/g, "<br>")}</p>${
+      return `<blockquote${s}><p>${inline(b.text).replace(/\n/g, "<br>")}</p>${
         b.cite ? `<cite>${escapeHtml(b.cite)}</cite>` : ""
       }</blockquote>`;
     case "divider":
       return "<hr>";
+    case "cover": {
+      const img = cssImage(b.image, o.base);
+      const bg = img ? ` style="background-image:linear-gradient(rgba(0,0,0,.45),rgba(0,0,0,.45)),url(&quot;${escapeHtml(img)}&quot;)"` : "";
+      const height = ["small", "medium", "large"].includes(b.height) ? b.height : "medium";
+      return `<section class="cover cover-${height}${b.align === "left" ? " cover-left" : ""}"${bg}><div class="coverinner">${
+        b.heading ? `<h2>${escapeHtml(b.heading)}</h2>` : ""
+      }${multiline(b.text)}${
+        b.buttonLabel ? `<p><a class="btn" href="${escapeHtml(blockUrl(b.buttonUrl, o))}">${escapeHtml(b.buttonLabel)}</a></p>` : ""
+      }</div></section>`;
+    }
+    case "table": {
+      // Rows that are entirely empty are left out; empty cells within a row keep their place.
+      const rows = b.rows.filter((r) => !r.every(isEmptyCell));
+      if (!rows.length) return "";
+      const cols = Math.min(Math.max(b.columns, 1), 4);
+      return `<div class="table cols-${cols}${b.borders ? " bordered" : ""}"${s}>${rows
+        .map((r) => r.map((c) => renderCell(c, o)).join(""))
+        .join("")}</div>`;
+    }
   }
 }
 
-const STYLES = (accent: string) => `
+const STYLES = (accent: string, t: SiteStyle, d: Design, base: string) => {
+  const c = d.colors;
+  const bgImage = cssImage(d.backgroundImage, base);
+  // A background photo is softened with the page colour so text on top stays readable.
+  const background = bgImage
+    ? `background:linear-gradient(${rgba(c.background, 0.86)},${rgba(c.background, 0.86)}),url("${bgImage}") center/cover fixed ${c.background}`
+    : `background:${c.background};background-image:${patternCss(d.pattern, accent, c.text)};background-size:${patternSize(d.pattern)}`;
+  const line = rgba(c.text, 0.13);
+  const muted = rgba(c.text, 0.65);
+  return `
 *{box-sizing:border-box}
-body{margin:0;font:18px/1.7 Georgia,serif;color:#1f2937;background:#fff}
-header{display:flex;flex-wrap:wrap;gap:1rem;align-items:center;justify-content:space-between;padding:1rem 1.5rem;border-bottom:1px solid #e5e7eb}
+html{scroll-behavior:smooth}
+body{margin:0;${fontCss(t.body)};line-height:1.7;color:${c.text};${background};overflow-x:clip}
+header{display:flex;flex-wrap:wrap;gap:1rem;align-items:center;justify-content:space-between;padding:1rem 1.5rem;border-top:4px solid ${accent};border-bottom:1px solid ${line};background:${c.headerBackground};color:${c.headerText}}
+.hdr-centered header{flex-direction:column;justify-content:center;text-align:center;gap:.6rem}
+.hdr-centered nav{justify-content:center}
+.sticky header{position:sticky;top:0;z-index:20;box-shadow:0 2px 10px rgba(0,0,0,.06)}
 header a{color:inherit;text-decoration:none}
-.brand{font:700 1.3rem system-ui,sans-serif}
-.tag{display:block;font:400 .8rem system-ui,sans-serif;color:#6b7280}
-nav{display:flex;flex-wrap:wrap;gap:1.25rem;font:500 1rem system-ui,sans-serif}
+.brand{${fontCss(t.siteName)};font-weight:700;color:${accent}!important}
+.tag{display:block;font:400 .8rem system-ui,sans-serif;color:${c.headerText};opacity:.7}
+nav{display:flex;flex-wrap:wrap;gap:1.25rem;${fontCss(t.menu)};font-weight:500}
 nav a:hover{color:${accent}}
-main{max-width:720px;margin:0 auto;padding:2rem 1.5rem}
+.hassub{position:relative}
+.hassub>a::after,.navlabel::after{content:"";display:inline-block;margin-left:.4em;vertical-align:.2em;border:.3em solid transparent;border-top-color:currentColor;border-bottom:0}
+.navlabel{cursor:default}
+.sub{display:none;position:absolute;z-index:10;top:100%;left:-.75rem;min-width:12rem;flex-direction:column;padding:.4rem 0;background:${c.headerBackground};border:1px solid ${line};border-radius:6px;box-shadow:0 8px 24px rgba(0,0,0,.12);font-weight:400;text-align:left}
+.sub a{padding:.4rem .9rem;white-space:nowrap}
+.hassub:hover .sub,.hassub:focus-within .sub{display:flex}
+@media(hover:none),(max-width:600px){.hassub,.sub{display:contents!important}.hassub>a::after,.navlabel::after{display:none}.sub a{padding:0;font-size:.9em;opacity:.8}}
+main{max-width:${WIDTHS[d.width].px}px;margin:0 auto;padding:2rem 1.5rem}
+.onepage main{max-width:none;padding:0}
+.onepage section.part{padding:3.5rem 1.5rem;scroll-margin-top:5rem}
+.onepage section.part:nth-of-type(even){background:${c.surface}}
+.wrap{max-width:${WIDTHS[d.width].px}px;margin:0 auto}
 main a:not(.btn){color:${accent}}
-h1,h2,h3{font-family:system-ui,sans-serif;line-height:1.25}
-h1{color:${accent}}
+h1,h2,h3{line-height:1.25}
+h1{${fontCss(t.title)};color:${accent}}
+h2{${fontCss(t.heading)}}
+h3{${fontCss(t.subheading)}}
 img{max-width:100%;height:auto;border-radius:6px}
 figure{margin:1.5rem 0}
-hr{border:0;border-top:1px solid #e5e7eb;margin:2rem 0}
-blockquote{margin:1.5rem 0;padding:.25rem 0 .25rem 1.25rem;border-left:4px solid ${accent}}
+hr{border:0;border-top:1px solid ${line};margin:2rem 0}
+blockquote{margin:1.5rem 0;padding:.25rem 0 .25rem 1.25rem;border-left:4px solid ${accent};${fontCss(t.quote)}}
 blockquote p{margin:0;font-style:italic}
-cite{display:block;margin-top:.5rem;font:.85rem system-ui,sans-serif;color:#6b7280}
-.btn{display:inline-block;padding:.65rem 1.4rem;background:${accent};color:#fff;border-radius:6px;text-decoration:none;font:600 1rem system-ui,sans-serif}
-footer{padding:2rem 1.5rem;text-align:center;color:#6b7280;font:.85rem system-ui,sans-serif;border-top:1px solid #e5e7eb}
+cite{display:block;margin-top:.5rem;font:.85rem system-ui,sans-serif;color:${muted}}
+.btn{display:inline-block;padding:.65rem 1.4rem;background:${accent};color:#fff;border-radius:6px;text-decoration:none;${fontCss(t.button)};font-weight:600}
+.btn:hover{filter:brightness(1.1)}
+.table{display:grid;gap:1.5rem;margin:1.5rem 0;align-items:start}
+.cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.cols-4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.cell>:first-child{margin-top:0}
+.cell>:last-child{margin-bottom:0}
+.cell img{display:block;margin-bottom:.75rem}
+.bordered{gap:0;border:1px solid ${line};align-items:stretch}
+.bordered .cell{padding:1rem;border:1px solid ${line};background:${c.surface}}
+.cover{display:flex;align-items:center;justify-content:center;margin:1.5rem calc(50% - 50vw);padding:3rem 1.5rem;color:#fff;text-align:center;background-color:${accent};background-image:linear-gradient(135deg,rgba(255,255,255,.1),rgba(0,0,0,.4));background-size:cover;background-position:center}
+.cover-small{min-height:240px}.cover-medium{min-height:380px}.cover-large{min-height:72vh}
+.cover-left{justify-content:flex-start;text-align:left}
+.coverinner{width:100%;max-width:${WIDTHS[d.width].px}px}
+.cover h2{margin:0 0 .5rem;font-size:clamp(2rem,5vw,3.25rem);color:#fff}
+.cover p{font-size:1.15em;margin:.5rem 0 0}
+.cover .btn{margin-top:1rem;background:#fff;color:${accent}}
+main>.cover:first-child{margin-top:-2rem}
+main>.cover:last-child{margin-bottom:-2rem}
+.part .wrap>.cover:first-child{margin-top:-3.5rem}
+.part .wrap>.cover:last-child{margin-bottom:-3.5rem}
+@media(max-width:600px){.table{grid-template-columns:1fr}}
+footer{padding:2rem 1.5rem;text-align:center;color:${muted};${fontCss(t.footer)};border-top:1px solid ${line}}
 `;
+};
 
 export function renderPage(
   site: SiteSettings,
@@ -101,14 +212,50 @@ export function renderPage(
   opts: RenderOptions
 ): string {
   const accent = safeColor(site.accentColor);
-  const href = (slug: string) =>
-    opts.preview ? "#" : slug === "home" ? `${opts.base}/` : `${opts.base}/${slug}/`;
+  const design = resolveDesign(site.design);
+  const onePage = design.layout === "onepage";
+  const isHome = page.slug === "home";
 
+  // On a one-page site the menu scrolls to sections of the home page.
+  const href = (slug: string) => {
+    if (onePage) {
+      const anchor = slug === "home" ? "#top" : `#${slug}`;
+      return opts.preview || isHome ? anchor : `${opts.base}/${anchor}`;
+    }
+    return opts.preview ? "#" : slug === "home" ? `${opts.base}/` : `${opts.base}/${slug}/`;
+  };
+
+  const navHref = (n: NavLink) => (n.slug ? href(n.slug) : opts.preview ? "#" : safeUrl(n.url ?? ""));
+  const link = (n: NavLink) => `<a href="${escapeHtml(navHref(n))}">${escapeHtml(n.title)}</a>`;
   const navHtml = nav
-    .map((n) => `<a href="${escapeHtml(href(n.slug))}">${escapeHtml(n.title)}</a>`)
+    .map((n) => {
+      if (!n.children?.length) return link(n);
+      // Pure CSS dropdown: opens on hover and on keyboard focus, so the static page needs no script.
+      const top = n.slug || n.url
+        ? `<a href="${escapeHtml(navHref(n))}" aria-haspopup="true">${escapeHtml(n.title)}</a>`
+        : `<span class="navlabel" tabindex="0" aria-haspopup="true">${escapeHtml(n.title)}</span>`;
+      return `<div class="hassub">${top}<div class="sub">${n.children.map(link).join("")}</div></div>`;
+    })
     .join("");
-  const body = page.blocks.map((b) => renderBlock(b, opts)).join("\n");
-  const heading = page.slug === "home" ? "" : `<h1>${escapeHtml(page.title)}</h1>`;
+  const blockOpts: RenderOptions = { ...opts, pageHref: href };
+  const blocks = (p: Pick<Page, "blocks">) => p.blocks.map((b) => renderBlock(b, blockOpts)).join("\n");
+
+  let main: string;
+  if (onePage && isHome) {
+    const parts = [
+      `<section class="part" id="home"><div class="wrap">\n${blocks(page)}\n</div></section>`,
+      ...(opts.sections ?? []).map(
+        (s) => `<section class="part" id="${escapeHtml(s.slug)}"><div class="wrap">\n<h2>${escapeHtml(s.title)}</h2>\n${blocks(s)}\n</div></section>`
+      ),
+    ];
+    main = `<main>\n${parts.join("\n")}\n</main>`;
+  } else {
+    main = `<main>\n${isHome ? "" : `<h1>${escapeHtml(page.title)}</h1>`}\n${blocks(page)}\n</main>`;
+  }
+
+  const bodyClass = [onePage ? "onepage" : "", `hdr-${design.header}`, design.stickyHeader ? "sticky" : ""]
+    .filter(Boolean)
+    .join(" ");
 
   return `<!doctype html>
 <html lang="en">
@@ -116,27 +263,67 @@ export function renderPage(
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escapeHtml(page.title)} – ${escapeHtml(site.name)}</title>
-<style>${STYLES(accent)}</style>
+<style>${STYLES(accent, resolveStyle(site.style), design, opts.base)}</style>
 </head>
-<body>
+<body class="${bodyClass}" id="top">
 <header>
 <a class="brand" href="${escapeHtml(href("home"))}">${escapeHtml(site.name)}${
     site.tagline ? `<span class="tag">${escapeHtml(site.tagline)}</span>` : ""
   }</a>
 <nav>${navHtml}</nav>
 </header>
-<main>
-${heading}
-${body}
-</main>
+${main}
 <footer>${escapeHtml(site.footerText)}</footer>
 </body>
 </html>`;
 }
 
-/** Published pages in menu order: home first, then alphabetical. */
-export const buildNav = (pages: Page[]): NavItem[] =>
+/** One-page layout: the pages shown as home page sections, following the menu (sub items included). */
+export function onePageSections(pages: Page[], nav: NavItem[]): Page[] {
+  const seen = new Set<string>(["home"]);
+  const sections: Page[] = [];
+  for (const n of nav.flatMap((n) => [n, ...(n.children ?? [])])) {
+    const page = n.slug && !seen.has(n.slug) ? pages.find((p) => p.slug === n.slug && p.status === "published") : undefined;
+    if (page) {
+      seen.add(page.slug);
+      sections.push(page);
+    }
+  }
+  return sections;
+}
+
+/** Published pages in automatic menu order: home first, then alphabetical. */
+export const autoNav = (pages: Page[]): NavItem[] =>
   pages
     .filter((p) => p.status === "published")
     .sort((a, b) => (a.slug === "home" ? -1 : b.slug === "home" ? 1 : a.title.localeCompare(b.title)))
     .map((p) => ({ title: p.title, slug: p.slug }));
+
+/**
+ * The header links shown on every page. Uses the site's custom menu when it has one,
+ * skipping links to pages that aren't published so visitors never hit a missing page.
+ */
+export function buildNav(pages: Page[], menu?: MenuItem[]): NavItem[] {
+  if (!menu) return autoNav(pages);
+
+  const resolve = (item: MenuLink): NavLink | null => {
+    if (item.pageId) {
+      const page = pages.find((p) => p.id === item.pageId && p.status === "published");
+      return page ? { title: item.label.trim() || page.title, slug: page.slug } : null;
+    }
+    return item.url?.trim() && item.label.trim() ? { title: item.label.trim(), url: item.url.trim() } : null;
+  };
+
+  const nav: NavItem[] = [];
+  for (const item of menu) {
+    const children = (item.children ?? []).map(resolve).filter((c): c is NavLink => c !== null);
+    const top = resolve(item);
+    if (top) {
+      nav.push(children.length ? { ...top, children } : top);
+    } else if (children.length && item.label.trim()) {
+      // The item's own page isn't live but its sub items are: keep it as a label so they stay reachable.
+      nav.push({ title: item.label.trim(), children });
+    }
+  }
+  return nav;
+}

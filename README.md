@@ -50,10 +50,10 @@ Requires the [AWS SAM CLI](https://docs.aws.amazon.com/serverless-application-mo
 
 ```sh
 # 1. Create the token signing key (once per account and region)
-aws ssm put-parameter --name /lambdahost/jwt-secret --type SecureString \
+aws ssm put-parameter --region ap-southeast-2 --name /lambdahost/jwt-secret --type SecureString \
   --value "$(openssl rand -base64 48)"
 
-# 2. Build and deploy
+# 2. Build and deploy (samconfig.toml sets the region to ap-southeast-2)
 npm run build
 sam build
 sam deploy --guided

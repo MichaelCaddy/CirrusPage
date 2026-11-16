@@ -1,5 +1,6 @@
 import { DeleteObjectsCommand, ListObjectsV2Command, PutObjectCommand } from "@aws-sdk/client-s3";
-import { buildNav, renderPage } from "../shared/render";
+import { resolveDesign } from "../shared/design";
+import { buildNav, onePageSections, renderPage } from "../shared/render";
 import type { Page, Site } from "../shared/types";
 import { env, s3 } from "./aws";
 
@@ -12,7 +13,8 @@ export async function publishSite(site: Site, pages: Page[]): Promise<void> {
   const prefix = `sites/${site.id}/`;
   const base = `/sites/${site.id}`;
   const live = pages.filter((p) => p.status === "published");
-  const nav = buildNav(live);
+  const nav = buildNav(live, site.menu);
+  const sections = resolveDesign(site.design).layout === "onepage" ? onePageSections(live, nav) : undefined;
 
   const written = new Set<string>();
   await Promise.all(
@@ -23,7 +25,7 @@ export async function publishSite(site: Site, pages: Page[]): Promise<void> {
         new PutObjectCommand({
           Bucket: env.bucket,
           Key: key,
-          Body: renderPage(site, page, nav, { base }),
+          Body: renderPage(site, page, nav, { base, sections: page.slug === "home" ? sections : undefined }),
           ContentType: "text/html; charset=utf-8",
           // Short TTL means edits show up quickly without paying for CDN invalidations.
           CacheControl: "public, max-age=60",

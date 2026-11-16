@@ -3,11 +3,14 @@ import { S3Client } from "@aws-sdk/client-s3";
 import { SSMClient } from "@aws-sdk/client-ssm";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 
-export const db = DynamoDBDocumentClient.from(new DynamoDBClient({}), {
+// Lambda always sets AWS_REGION; the fallback covers local scripts such as create-user.
+export const region = process.env.AWS_REGION ?? process.env.AWS_DEFAULT_REGION ?? "ap-southeast-2";
+
+export const db = DynamoDBDocumentClient.from(new DynamoDBClient({ region }), {
   marshallOptions: { removeUndefinedValues: true },
 });
-export const s3 = new S3Client({});
-export const ssm = new SSMClient({});
+export const s3 = new S3Client({ region });
+export const ssm = new SSMClient({ region });
 
 export const env = {
   get usersTable() { return process.env.USERS_TABLE ?? "LambdaHostUsers"; },

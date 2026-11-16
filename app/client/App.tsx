@@ -8,6 +8,7 @@ import { Login } from "./views/Login";
 import { MediaLibrary } from "./views/MediaLibrary";
 import { PagesList } from "./views/PagesList";
 import { Settings } from "./views/Settings";
+import { Design } from "./views/Design";
 import { Sites } from "./views/Sites";
 
 const SITE_KEY = "lambdahost_site";
@@ -32,6 +33,7 @@ const MENU = [
   { path: "", label: "Dashboard", icon: "▦" },
   { path: "pages", label: "Pages", icon: "▤" },
   { path: "media", label: "Media", icon: "▧" },
+  { path: "design", label: "Design", icon: "✎" },
   { path: "settings", label: "Settings", icon: "⚙" },
   { path: "sites", label: "All websites", icon: "◫" },
 ];
@@ -85,6 +87,8 @@ function Admin({ onSignOut }: { onSignOut: () => void }) {
     view = <PagesList key={site.id} site={site} />;
   } else if (section === "media") {
     view = <MediaLibrary key={site.id} site={site} />;
+  } else if (section === "design") {
+    view = <Design key={site.id} site={site} onSaved={updateSite} />;
   } else if (section === "settings") {
     view = <Settings key={site.id} site={site} onSaved={updateSite} />;
   } else {

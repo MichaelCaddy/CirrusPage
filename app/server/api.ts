@@ -3,6 +3,7 @@ import type { BulkAction, Page, Site } from "../shared/types";
 import { login, verifyToken } from "./auth";
 import { env } from "./aws";
 import { deleteMedia, IMAGE_TYPES, listMedia, mediaKey, Presign } from "./media";
+import { findTemplate, templatePages } from "../shared/templates";
 import { publishSite } from "./publish";
 import * as store from "./store";
 import { assertStorable, checkSlug, HttpError, sanitizeBlocks, sanitizeSettings, slugify, str, uniqueSlug } from "./validate";
@@ -41,27 +42,44 @@ const contentChanged = (a: Page, b: Page) =>
 // ---------- sites ----------
 async function createSite(email: string, body: any) {
   const createdAt = now();
-  const site: Site = {
-    id: randomUUID(),
-    createdAt,
-    ...sanitizeSettings(body, { name: "My new website", tagline: "", accentColor: "#2563eb", footerText: "" }),
+  const template = body?.template ? findTemplate(body.template) : undefined;
+  if (body?.template && !template) throw new HttpError(400, "Unknown template");
+
+  const defaults = {
+    name: "My new website",
+    tagline: template?.tagline ?? "",
+    accentColor: template?.accentColor ?? "#2563eb",
+    footerText: "",
+    style: template?.style,
+    design: template?.design,
   };
+  const site: Site = { id: randomUUID(), createdAt, ...sanitizeSettings({ ...body, design: undefined, style: undefined }, defaults) };
   site.footerText ||= `© ${new Date().getFullYear()} ${site.name}`;
-  const home: Page = {
+
+  // A template brings starter pages with example wording; otherwise the site starts with a simple home page.
+  const plans = template
+    ? templatePages(template, site.name)
+    : [{ title: "Home", slug: "home", blocks: [
+        { type: "heading", text: `Welcome to ${site.name}`, level: 2 },
+        { type: "paragraph", text: "Edit this page to tell visitors about your business." },
+      ] }];
+  const pages: Page[] = plans.map((plan) => ({
     id: randomUUID(),
     siteId: site.id,
-    title: "Home",
-    slug: "home",
+    title: plan.title,
+    slug: plan.slug,
     status: "published",
     updatedAt: createdAt,
-    blocks: [
-      { id: randomUUID(), type: "heading", text: `Welcome to ${site.name}`, level: 2 },
-      { id: randomUUID(), type: "paragraph", text: "Edit this page to tell visitors about your business." },
-    ],
-  };
+    blocks: sanitizeBlocks(plan.blocks),
+  }));
+
+  // Templates list pages in a deliberate order (which is also the section order on one-page sites),
+  // so give the menu that order rather than the automatic A–Z.
+  if (template) site.menu = pages.map((p) => ({ id: randomUUID(), label: "", pageId: p.id }));
+
   await store.putSite(email, site);
-  await store.putPage(home);
-  await publishSite(site, [home]);
+  await Promise.all(pages.map((p) => store.putPage(p)));
+  await publishSite(site, pages);
   return ok(withBase(site), 201);
 }
 

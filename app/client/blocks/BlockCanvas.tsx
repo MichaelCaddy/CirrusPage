@@ -1,18 +1,26 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { mediaUrl } from "../../shared/render";
-import type { Block, BlockType, SiteWithBase } from "../../shared/types";
+import { FONT_SIZE, FONTS, fontParts, resolveStyle, type FontId, type FontSetting, type TextRole } from "../../shared/style";
+import { TABLE_LIMITS, type Block, type BlockType, type Page, type SiteWithBase, type TableCell } from "../../shared/types";
 import { api, errorMessage } from "../api";
 import { MediaPicker } from "../views/MediaLibrary";
 
 const BLOCK_TYPES: { type: BlockType; label: string; icon: string }[] = [
+  { type: "cover", label: "Cover banner", icon: "▀" },
   { type: "paragraph", label: "Paragraph", icon: "¶" },
   { type: "heading", label: "Heading", icon: "H" },
   { type: "image", label: "Image", icon: "▨" },
   { type: "list", label: "List", icon: "≡" },
   { type: "quote", label: "Quote", icon: "❝" },
   { type: "button", label: "Button", icon: "▭" },
+  { type: "table", label: "Table", icon: "▦" },
   { type: "divider", label: "Divider", icon: "―" },
 ];
+
+type TableBlock = Extract<Block, { type: "table" }>;
+
+const emptyCell = (): TableCell => ({ src: "", alt: "", text: "" });
+const emptyRow = (columns: number) => Array.from({ length: columns }, emptyCell);
 
 const labelFor = (type: BlockType) => BLOCK_TYPES.find((b) => b.type === type)!.label;
 
@@ -26,6 +34,8 @@ function newBlock(type: BlockType): Block {
     case "list": return { id, type, ordered: false, items: [""] };
     case "quote": return { id, type, text: "", cite: "" };
     case "divider": return { id, type };
+    case "table": return { id, type, columns: 2, borders: false, rows: [emptyRow(2)] };
+    case "cover": return { id, type, heading: "", text: "", buttonLabel: "", buttonUrl: "", image: "", height: "medium", align: "center" };
   }
 }
 
@@ -154,6 +164,12 @@ function BlockItem({ site, block, selected, canMoveUp, canMoveDown, onSelect, on
     if (block.type === "list") {
       onChange({ ...block, items: block.items.map((item, i) => (i === activeItem.current ? text : item)) });
     }
+    if (block.type === "table") {
+      // activeItem holds the focused cell as row * columns + column.
+      const r = Math.floor(activeItem.current / block.columns);
+      const c = activeItem.current % block.columns;
+      onChange(setCell(block, r, c, { text }));
+    }
   };
 
   const format = (before: string, after: string, placeholder: string) => {
@@ -165,11 +181,14 @@ function BlockItem({ site, block, selected, canMoveUp, canMoveDown, onSelect, on
     if (url) format("[", `](${url.trim()})`, "link text");
   };
 
-  const hasFormatting = block.type === "paragraph" || block.type === "list" || block.type === "quote";
+  const hasFormatting = ["paragraph", "list", "quote", "table"].includes(block.type);
+
+  const custom = "font" in block && block.font ? fontParts(block.font) : null;
 
   return (
     <div
-      className={`block block-${block.type} ${selected ? "selected" : ""}`}
+      className={`block block-${block.type} ${selected ? "selected" : ""} ${custom ? "customfont" : ""}`}
+      style={custom ? ({ "--block-font": custom.family, "--block-size": custom.size } as React.CSSProperties) : undefined}
       onClick={(e) => { e.stopPropagation(); onSelect(); }}
       onFocus={onSelect}
     >
@@ -300,16 +319,54 @@ function BlockBody({ site, block, textRef, activeItem, onChange, setText }: {
         />
       );
     case "image":
-      return <ImageBody site={site} block={block} onChange={onChange} />;
+      return (
+        <ImageChooser
+          site={site}
+          src={block.src}
+          alt={block.alt}
+          hint="Upload a new image or choose one from your library."
+          onSrc={(src) => onChange({ ...block, src })}
+        />
+      );
+    case "table":
+      return <TableBody site={site} block={block} textRef={textRef} activeItem={activeItem} onChange={onChange} />;
+    case "cover":
+      return <CoverBody site={site} block={block} onChange={onChange} />;
     case "divider":
       return <hr />;
   }
 }
 
-function ImageBody({ site, block, onChange }: {
+function CoverBody({ site, block, onChange }: {
   site: SiteWithBase;
-  block: Extract<Block, { type: "image" }>;
+  block: Extract<Block, { type: "cover" }>;
   onChange: (b: Block) => void;
+}) {
+  const bg = block.image
+    ? { backgroundImage: `linear-gradient(rgba(0,0,0,.45),rgba(0,0,0,.45)),url("${mediaUrl(block.image, site.publicBase)}")` }
+    : undefined;
+  return (
+    <div className={`canvascover cover-${block.height} ${block.align === "left" ? "cover-left" : ""}`} style={bg}>
+      <div className="canvascoverinner">
+        <GrowingText className="canvascoverheading" aria-label="Banner heading" placeholder="Big heading" value={block.heading}
+          onChange={(e) => onChange({ ...block, heading: e.target.value.replace(/\n/g, " ") })} />
+        <GrowingText aria-label="Banner text" placeholder="A sentence about what you offer" value={block.text}
+          onChange={(e) => onChange({ ...block, text: e.target.value })} />
+        <input className="canvascoverbutton" aria-label="Banner button text" placeholder="Button text (optional)" value={block.buttonLabel}
+          size={Math.max(block.buttonLabel.length, 20)} onChange={(e) => onChange({ ...block, buttonLabel: e.target.value })} />
+      </div>
+    </div>
+  );
+}
+
+/** Shows an image (or a placeholder) with buttons to upload one or pick from the media library. */
+export function ImageChooser({ site, src, alt, hint, compact, onSrc }: {
+  site: SiteWithBase;
+  src: string;
+  alt: string;
+  hint: string;
+  compact?: boolean;
+  onSrc: (src: string) => void;
 }) {
   const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -321,7 +378,7 @@ function ImageBody({ site, block, onChange }: {
     setBusy(true);
     setError(null);
     try {
-      onChange({ ...block, src: await api.uploadImage(site.id, file) });
+      onSrc(await api.uploadImage(site.id, file));
     } catch (err) {
       setError(errorMessage(err, "Upload failed"));
     } finally {
@@ -331,17 +388,20 @@ function ImageBody({ site, block, onChange }: {
 
   return (
     <>
-      {block.src ? (
-        <img className="canvasimage" src={mediaUrl(block.src, site.publicBase)} alt={block.alt} />
-      ) : (
+      {src ? (
+        <img className="canvasimage" src={mediaUrl(src, site.publicBase)} alt={alt} />
+      ) : !compact && (
         <div className="imageplaceholder">
           <strong>Image</strong>
-          <span className="muted">Upload a new image or choose one from your library.</span>
+          <span className="muted">{hint}</span>
         </div>
       )}
       <div className="imageactions">
-        <button type="button" disabled={busy} onClick={() => fileInput.current?.click()}>{busy ? "Uploading…" : "Upload"}</button>
+        <button type="button" disabled={busy} onClick={() => fileInput.current?.click()}>
+          {busy ? "Uploading…" : compact && !src ? "Add image" : "Upload"}
+        </button>
         <button type="button" onClick={() => setPicking(true)}>Media library</button>
+        {compact && src && <button type="button" onClick={() => onSrc("")}>Remove image</button>}
         <input
           ref={fileInput}
           type="file"
@@ -355,15 +415,177 @@ function ImageBody({ site, block, onChange }: {
         <MediaPicker
           site={site}
           onClose={() => setPicking(false)}
-          onPick={(item) => { onChange({ ...block, src: item.src }); setPicking(false); }}
+          onPick={(item) => { onSrc(item.src); setPicking(false); }}
         />
       )}
     </>
   );
 }
 
+const setCell = (block: TableBlock, r: number, c: number, changes: Partial<TableCell>): TableBlock => ({
+  ...block,
+  rows: block.rows.map((row, i) => (i === r ? row.map((cell, j) => (j === c ? { ...cell, ...changes } : cell)) : row)),
+});
+
+/** Changes the column count, keeping existing cells and padding or trimming each row. */
+export const resizeTable = (block: TableBlock, columns: number): TableBlock => ({
+  ...block,
+  columns,
+  rows: block.rows.map((row) => Array.from({ length: columns }, (_, i) => row[i] ?? emptyCell())),
+});
+
+function TableBody({ site, block, textRef, activeItem, onChange }: {
+  site: SiteWithBase;
+  block: TableBlock;
+  textRef: React.MutableRefObject<HTMLTextAreaElement | null>;
+  activeItem: React.MutableRefObject<number>;
+  onChange: (b: Block) => void;
+}) {
+  const removeRow = (r: number) => onChange({ ...block, rows: block.rows.filter((_, i) => i !== r) });
+
+  return (
+    <div className="canvastable">
+      {block.rows.map((row, r) => (
+        <div key={r} className="canvasrow">
+          <div className={`canvascells ${block.borders ? "bordered" : ""}`} style={{ gridTemplateColumns: `repeat(${block.columns}, minmax(0, 1fr))` }}>
+            {row.map((cell, c) => (
+              <div key={c} className="canvascell">
+                <ImageChooser
+                  site={site}
+                  src={cell.src}
+                  alt={cell.alt}
+                  hint=""
+                  compact
+                  onSrc={(src) => onChange(setCell(block, r, c, { src }))}
+                />
+                {cell.src && (
+                  <input
+                    className="canvasalt"
+                    aria-label={`Row ${r + 1} column ${c + 1} image description`}
+                    placeholder="Describe the image"
+                    maxLength={300}
+                    value={cell.alt}
+                    onChange={(e) => onChange(setCell(block, r, c, { alt: e.target.value }))}
+                  />
+                )}
+                <GrowingText
+                  aria-label={`Row ${r + 1} column ${c + 1} text`}
+                  placeholder="Type text…"
+                  value={cell.text}
+                  onFocus={(e) => { textRef.current = e.currentTarget; activeItem.current = r * block.columns + c; }}
+                  onChange={(e) => onChange(setCell(block, r, c, { text: e.target.value }))}
+                />
+              </div>
+            ))}
+          </div>
+          {block.rows.length > 1 && (
+            <button type="button" className="rowremove" title="Remove row" aria-label={`Remove row ${r + 1}`} onClick={() => removeRow(r)}>✕</button>
+          )}
+        </div>
+      ))}
+      <button
+        type="button"
+        className="textlink addrow"
+        disabled={block.rows.length >= TABLE_LIMITS.maxRows}
+        onClick={() => onChange({ ...block, rows: [...block.rows, emptyRow(block.columns)] })}
+      >
+        + Add row
+      </button>
+    </div>
+  );
+}
+
+type StyledBlock = Extract<Block, { font?: FontSetting }>;
+
+const isStyled = (b: Block): b is StyledBlock => "text" in b || "items" in b || "label" in b || b.type === "table";
+
+/** The part of the site style a block follows when it has no font of its own. */
+const roleFor = (b: StyledBlock): TextRole => {
+  switch (b.type) {
+    case "heading": return b.level === 3 ? "subheading" : "heading";
+    case "quote": return "quote";
+    case "button": return "button";
+    default: return "body";
+  }
+};
+
+/**
+ * Lets one block use its own font. Turning it on copies the site's current font and size, and
+ * both are saved on the block, so later changes to the site style don't affect it.
+ */
+function BlockFont({ site, block, onChange }: { site: SiteWithBase; block: StyledBlock; onChange: (b: Block) => void }) {
+  const inherited = resolveStyle(site.style)[roleFor(block)];
+  const font = block.font;
+  const set = (changes: Partial<FontSetting>) => onChange({ ...block, font: { ...(font ?? inherited), ...changes } });
+
+  return (
+    <div className="stack blockfont">
+      <label className="checkline">
+        <input
+          type="checkbox"
+          checked={Boolean(font)}
+          onChange={(e) => onChange({ ...block, font: e.target.checked ? { ...inherited } : undefined })}
+        />
+        Custom font
+      </label>
+      {font ? (
+        <>
+          <label>
+            Font
+            <select value={font.font} onChange={(e) => set({ font: e.target.value as FontId })}>
+              {Object.entries(FONTS).map(([id, f]) => <option key={id} value={id}>{f.label}</option>)}
+            </select>
+          </label>
+          <label>
+            Size (px)
+            <input
+              type="number"
+              min={FONT_SIZE.min}
+              max={FONT_SIZE.max}
+              value={font.size}
+              onChange={(e) => set({ size: Number(e.target.value) })}
+            />
+          </label>
+          <small className="muted">This block keeps this font even if you change the site style.</small>
+        </>
+      ) : (
+        <small className="muted">Uses the site style: {FONTS[inherited.font].label}, {inherited.size}px.</small>
+      )}
+    </div>
+  );
+}
+
+/** Chooses where a button goes: one of the site's pages (stored as "page:<slug>"), or any address. */
+function LinkPicker({ value, pages, onChange }: { value: string; pages: Page[]; onChange: (url: string) => void }) {
+  const live = pages.filter((p) => p.status !== "trash");
+  const isPage = value.startsWith("page:") || (!value && live.length > 0);
+  const [custom, setCustom] = useState(!isPage);
+  return (
+    <>
+      <label>
+        Links to
+        <select
+          value={custom ? "" : value}
+          onChange={(e) => { setCustom(!e.target.value); onChange(e.target.value); }}
+        >
+          {!value && !custom && <option value="">Choose a page…</option>}
+          {live.map((p) => <option key={p.id} value={`page:${p.slug}`}>{p.title}{p.status === "draft" ? " (draft)" : ""}</option>)}
+          <option value="">Phone, email or other address…</option>
+        </select>
+      </label>
+      {custom && (
+        <label>
+          Address
+          <input value={value} maxLength={500} onChange={(e) => onChange(e.target.value)} placeholder="https://… or tel:… or mailto:…" />
+          <small className="muted">For tap-to-call use tel: then the number, e.g. tel:0400000000.</small>
+        </label>
+      )}
+    </>
+  );
+}
+
 /** The inspector's "Block" tab: options that don't belong on the canvas itself. */
-export function BlockSettings({ block, onChange }: { block: Block; onChange: (b: Block) => void }) {
+export function BlockSettings({ site, block, pages, onChange }: { site: SiteWithBase; block: Block; pages: Page[]; onChange: (b: Block) => void }) {
   return (
     <div className="stack pad">
       <strong>{labelFor(block.type)}</strong>
@@ -389,11 +611,33 @@ export function BlockSettings({ block, onChange }: { block: Block; onChange: (b:
           </label>
         </>
       )}
-      {block.type === "button" && (
-        <label>
-          Link
-          <input value={block.url} maxLength={500} onChange={(e) => onChange({ ...block, url: e.target.value })} placeholder="https://…" />
-        </label>
+      {block.type === "button" && <LinkPicker value={block.url} pages={pages} onChange={(url) => onChange({ ...block, url })} />}
+      {block.type === "cover" && (
+        <>
+          <div className="stack">
+            <strong className="fieldlabel">Background picture</strong>
+            <ImageChooser site={site} src={block.image} alt="" hint="" compact onSrc={(image) => onChange({ ...block, image })} />
+            <small className="muted">Without a picture the banner uses your accent colour.</small>
+          </div>
+          <label>
+            Height
+            <select value={block.height} onChange={(e) => onChange({ ...block, height: e.target.value as typeof block.height })}>
+              <option value="small">Short</option>
+              <option value="medium">Medium</option>
+              <option value="large">Tall (most of the screen)</option>
+            </select>
+          </label>
+          <label>
+            Text position
+            <select value={block.align} onChange={(e) => onChange({ ...block, align: e.target.value === "left" ? "left" : "center" })}>
+              <option value="center">Centred</option>
+              <option value="left">Left</option>
+            </select>
+          </label>
+          {block.buttonLabel
+            ? <LinkPicker value={block.buttonUrl} pages={pages} onChange={(buttonUrl) => onChange({ ...block, buttonUrl })} />
+            : <small className="muted">Type button text on the banner to add a button.</small>}
+        </>
       )}
       {block.type === "list" && (
         <label>
@@ -404,10 +648,27 @@ export function BlockSettings({ block, onChange }: { block: Block; onChange: (b:
           </select>
         </label>
       )}
-      {(block.type === "paragraph" || block.type === "quote" || block.type === "list") && (
+      {block.type === "table" && (
+        <>
+          <label>
+            Columns
+            <select value={block.columns} onChange={(e) => onChange(resizeTable(block, Number(e.target.value)))}>
+              {Array.from({ length: TABLE_LIMITS.maxColumns }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n}</option>)}
+            </select>
+            <small className="muted">Fewer columns removes the content of the columns on the right.</small>
+          </label>
+          <label className="checkline">
+            <input type="checkbox" checked={block.borders} onChange={(e) => onChange({ ...block, borders: e.target.checked })} />
+            Show borders
+          </label>
+          <small className="muted">Cells sit side by side on wider screens and stack on phones. Each cell can hold an image, text or both.</small>
+        </>
+      )}
+      {(block.type === "paragraph" || block.type === "quote" || block.type === "list" || block.type === "table") && (
         <small className="muted">Select text and use the toolbar for bold, italic and links.</small>
       )}
       {block.type === "divider" && <small className="muted">A horizontal line between sections.</small>}
+      {isStyled(block) && <BlockFont site={site} block={block} onChange={onChange} />}
     </div>
   );
 }

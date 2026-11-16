@@ -4,10 +4,10 @@ import { S3Client } from "@aws-sdk/client-s3";
 import { SSMClient } from "@aws-sdk/client-ssm";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 
-process.env.AWS_REGION ??= "us-east-1";
+process.env.AWS_REGION ??= "ap-southeast-2";
 process.env.SITE_BUCKET ??= "fake-bucket";
 process.env.JWT_SECRET_PARAM ??= "/fake/jwt-secret";
-process.env.CDN_URL ??= "http://localhost:5174";
+process.env.CDN_URL ??= `http://localhost:${process.env.PORT ?? 5174}`;
 
 export interface FakeObject {
   body: Buffer;

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { buildNav, renderPage } from "../../shared/render";
+import { resolveDesign } from "../../shared/design";
+import { buildNav, onePageSections, renderPage } from "../../shared/render";
+import { resolveStyle, styleVars } from "../../shared/style";
 import type { Block, NavItem, Page, Revision, SiteWithBase } from "../../shared/types";
 import { api, errorMessage } from "../api";
 import { BlockCanvas, BlockSettings, GrowingText } from "../blocks/BlockCanvas";
@@ -15,6 +17,17 @@ interface Draft {
 
 const toDraft = ({ title, slug, status, blocks }: Page): Draft => ({ title, slug, status, blocks });
 const BLANK: Draft = { title: "", slug: "", status: "draft", blocks: [] };
+
+/** Makes the editing canvas look like the published site: colours, fonts and width. */
+const canvasStyle = (site: SiteWithBase) => {
+  const d = resolveDesign(site.design);
+  return {
+    "--site-accent": site.accentColor,
+    "--site-bg": d.colors.background,
+    "--site-text": d.colors.text,
+    ...styleVars(resolveStyle(site.style)),
+  } as React.CSSProperties;
+};
 
 export function Editor({ site, pageId }: { site: SiteWithBase; pageId: string | null }) {
   const [page, setPage] = useState<Page | null>(null);
@@ -183,14 +196,14 @@ function EditorForm({ site, page: initial, allPages }: { site: SiteWithBase; pag
       </header>
 
       <div className="editorbody">
-        <div className="canvasscroll" onClick={() => selectBlock(null)}>
+        <div className="canvasscroll" style={canvasStyle(site)} onClick={() => selectBlock(null)}>
           {isTrash && (
             <div className="notice trashnotice" onClick={(e) => e.stopPropagation()}>
               This page is in the trash and can't be edited.{" "}
               <button className="textlink" onClick={restoreFromTrash}>Restore it</button>
             </div>
           )}
-          <fieldset className="canvas" disabled={isTrash} style={{ "--site-accent": site.accentColor } as React.CSSProperties}>
+          <fieldset className="canvas" disabled={isTrash}>
             {!isHome || draft.title ? (
               <GrowingText
                 className="canvastitle"
@@ -220,6 +233,9 @@ function EditorForm({ site, page: initial, allPages }: { site: SiteWithBase; pag
           {tab === "block" ? (
             selectedBlock && !isTrash ? (
               <BlockSettings
+                key={selectedBlock.id}
+                site={site}
+                pages={allPages}
                 block={selectedBlock}
                 onChange={(next) =>
                   history.set({ ...draft, blocks: draft.blocks.map((b) => (b.id === next.id ? next : b)) }, `settings:${next.id}`)
@@ -356,8 +372,11 @@ function PreviewModal({ site, draft, isHome, allPages, pageId, onClose }: {
   const html = useMemo(() => {
     const others = allPages.filter((p) => p.id !== pageId);
     const self = { ...draft, id: pageId ?? "new", siteId: site.id, updatedAt: "", slug: draft.slug || "preview", status: "published" as const };
-    const nav: NavItem[] = buildNav([...others, self]);
-    return renderPage(site, isHome ? { ...self, slug: "home" } : self, nav, { base: site.publicBase, preview: true });
+    const pages = [...others, isHome ? { ...self, slug: "home" } : self];
+    const nav: NavItem[] = buildNav(pages, site.menu);
+    // A one-page site's home page shows every other page as a section, so preview that too.
+    const sections = isHome && resolveDesign(site.design).layout === "onepage" ? onePageSections(pages, nav) : undefined;
+    return renderPage(site, isHome ? { ...self, slug: "home" } : self, nav, { base: site.publicBase, preview: true, sections });
   }, [site, draft, isHome, allPages, pageId]);
 
   return (

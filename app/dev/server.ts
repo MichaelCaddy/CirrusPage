@@ -8,7 +8,7 @@ import { clientOptions, DEV_PUBLIC_DIR } from "../build";
 import { hashPassword } from "../server/auth";
 import { createHandler } from "../server/http";
 
-const PORT = 5174;
+const PORT = Number(process.env.PORT ?? 5174);
 const ORIGIN = process.env.CDN_URL!;
 const EMAIL = "admin@example.com";
 const PASSWORD = "local-dev-password";

@@ -196,3 +196,319 @@ describe("media", () => {
     expect(html(`sites/${site.id}/index.html`)).toContain("Renamed");
   });
 });
+
+describe("header menu", () => {
+  const home = () => html(`sites/${site.id}/index.html`)!;
+  const navOf = (page: string) => page.match(/<nav>(.*?)<\/nav>/)![1];
+  const setMenu = (menu: unknown) => call("PUT", `/sites/${site.id}`, { menu }, token);
+
+  it("lists published pages automatically until a custom menu is set", async () => {
+    await newPage({ title: "About", status: "published" });
+    await newPage({ title: "Secret", status: "draft" });
+    expect(navOf(home())).toContain(">About</a>");
+    expect(navOf(home())).not.toContain("Secret");
+  });
+
+  it("publishes a custom menu on every page, in order, hiding unpublished pages", async () => {
+    const about = await newPage({ title: "About", status: "published" });
+    const draft = await newPage({ title: "Coming soon", status: "draft" });
+    const res = await setMenu([
+      { label: "Docs", url: "https://docs.example.com" },
+      { label: "", pageId: about.id },
+      { label: "Soon", pageId: draft.id },
+    ]);
+    expect(res.status).toBe(200);
+    expect(res.data.menu).toHaveLength(3);
+
+    for (const page of [home(), live("about")!]) {
+      expect(navOf(page)).toBe(
+        `<a href="https://docs.example.com">Docs</a><a href="/sites/${site.id}/about/">About</a>`
+      );
+    }
+
+    // Publishing the draft adds it to the menu on every page.
+    await save(draft, { status: "published" });
+    expect(navOf(live("about")!)).toContain(">Soon</a>");
+
+    // null switches back to the automatic menu.
+    expect((await setMenu(null)).data.menu).toBeUndefined();
+    expect(navOf(home())).not.toContain("Docs");
+  });
+
+  it("keeps the menu when other settings change", async () => {
+    await setMenu([{ label: "Docs", url: "/docs" }]);
+    const res = await call("PUT", `/sites/${site.id}`, { tagline: "Hi" }, token);
+    expect(res.data.menu).toHaveLength(1);
+  });
+
+  it("rejects unsafe or incomplete links", async () => {
+    expect((await setMenu([{ label: "x", url: "javascript:alert(1)" }])).status).toBe(400);
+    expect((await setMenu([{ label: "", url: "https://example.com" }])).status).toBe(400);
+    expect((await setMenu("nope")).status).toBe(400);
+    expect((await setMenu(Array.from({ length: 21 }, () => ({ label: "a", url: "/" })))).status).toBe(400);
+  });
+});
+
+describe("table block", () => {
+  it("publishes cells side by side, padding rows and dropping empty ones", async () => {
+    const page = await newPage({
+      title: "Team",
+      status: "published",
+      blocks: [{
+        id: "t",
+        type: "table",
+        columns: 2,
+        borders: true,
+        rows: [
+          [{ src: "media/a.png", alt: "Ana", text: "**Ana** runs <b>ops</b>" }], // short row is padded
+          [{ src: "", alt: "", text: "" }, { src: "", alt: "", text: "" }], // empty row is dropped
+          [{ text: "Left" }, { text: "Right" }, { text: "extra column is trimmed" }],
+        ],
+      }],
+    });
+    const block = page.blocks[0] as Extract<Block, { type: "table" }>;
+    expect(block.rows.map((r) => r.length)).toEqual([2, 2, 2]);
+
+    const out = live("team")!;
+    expect(out).toContain('<div class="table cols-2 bordered">');
+    expect(out).toContain(`<img src="/sites/${site.id}/media/a.png" alt="Ana" loading="lazy">`);
+    expect(out).toContain("<strong>Ana</strong> runs &lt;b&gt;ops&lt;/b&gt;");
+    expect(out.match(/<div class="cell">/g)).toHaveLength(4);
+    expect(out).not.toContain("extra column");
+  });
+
+  it("limits columns and rows", async () => {
+    const wide = await newPage({ title: "Wide", blocks: [{ type: "table", columns: 9, rows: [[]] }] });
+    expect((wide.blocks[0] as any).columns).toBe(4);
+    const rows = Array.from({ length: 21 }, () => []);
+    expect((await call("POST", pagePath(), { title: "Tall", blocks: [{ type: "table", columns: 2, rows }] }, token)).status).toBe(400);
+  });
+
+  it("strips unsafe image addresses in cells", async () => {
+    await newPage({
+      title: "Bad",
+      status: "published",
+      blocks: [{ type: "table", columns: 1, rows: [[{ src: "javascript:alert(1)", alt: "x", text: "" }]] }],
+    });
+    expect(live("bad")).not.toContain("javascript:");
+  });
+});
+
+describe("site settings", () => {
+  it("shows the accent colour on the home page as well as sub pages", async () => {
+    await newPage({ title: "About", status: "published" });
+    await call("PUT", `/sites/${site.id}`, { accentColor: "#ff0000" }, token);
+    for (const out of [html(`sites/${site.id}/index.html`)!, live("about")!]) {
+      expect(out).toMatch(/header\{[^}]*border-top:4px solid #ff0000/);
+      expect(out).toMatch(/\.brand\{[^}]*color:#ff0000/);
+    }
+  });
+});
+
+describe("site style", () => {
+  const setStyle = (style: unknown) => call("PUT", `/sites/${site.id}`, { style }, token);
+  const css = (out: string) => out.match(/<style>([\s\S]*?)<\/style>/)![1];
+
+  it("defaults to the original look and applies saved fonts to every page", async () => {
+    await newPage({ title: "About", status: "published" });
+    expect(css(html(`sites/${site.id}/index.html`)!)).toContain("body{margin:0;font-family:Georgia, serif;font-size:18px");
+
+    const res = await setStyle({ heading: { font: "mono", size: 40 }, body: { font: "verdana", size: 17 } });
+    expect(res.status).toBe(200);
+    for (const out of [html(`sites/${site.id}/index.html`)!, live("about")!]) {
+      expect(css(out)).toContain('h2{font-family:"Courier New", Courier, monospace;font-size:40px}');
+      expect(css(out)).toContain("font-family:Verdana, Geneva, sans-serif;font-size:17px;line-height:1.7");
+      expect(css(out)).toContain("footer{"); // parts not set keep their defaults
+      expect(css(out)).toMatch(/footer\{[^}]*font-size:14px/);
+    }
+
+    // Saving other settings keeps the style; null resets it.
+    expect((await call("PUT", `/sites/${site.id}`, { tagline: "Hi" }, token)).data.style.heading.size).toBe(40);
+    expect((await setStyle(null)).data.style).toBeUndefined();
+    expect(css(live("about")!)).toContain("h2{font-family:system-ui");
+  });
+
+  it("only accepts known fonts and sensible sizes", async () => {
+    const res = await setStyle({ body: { font: "Comic Sans</style><script>", size: "18px;}</style><script>" }, title: { font: "times", size: 500 }, junk: { font: "mono", size: 12 } });
+    expect(res.data.style).toEqual({ body: { font: "georgia", size: 18 }, title: { font: "times", size: 96 } });
+    expect(html(`sites/${site.id}/index.html`)).not.toContain("<script>");
+    expect((await setStyle("big")).status).toBe(400);
+  });
+
+  it("keeps a block's own font when the site style changes", async () => {
+    const custom = { font: "palatino", size: 22 };
+    const page = await newPage({
+      title: "Mixed",
+      status: "published",
+      blocks: [
+        { type: "paragraph", text: "Custom", font: custom },
+        { type: "paragraph", text: "Default" },
+        { type: "heading", text: "Half set", level: 2, font: { font: "mono" } }, // incomplete: ignored
+      ],
+    });
+    expect(page.blocks[0]).toMatchObject({ font: custom });
+    expect(page.blocks[2]).not.toHaveProperty("font");
+
+    await setStyle({ body: { font: "arial", size: 15 } });
+    const out = live("mixed")!;
+    expect(out).toContain('<p style="font-family:&quot;Palatino Linotype&quot;, Palatino, &quot;Book Antiqua&quot;, serif;font-size:22px">Custom</p>');
+    expect(out).toContain("<p>Default</p>"); // follows the site style
+    expect(css(out)).toContain("font-family:Arial, Helvetica, sans-serif;font-size:15px");
+  });
+});
+
+describe("header menu sub items", () => {
+  const setMenu = (menu: unknown) => call("PUT", `/sites/${site.id}`, { menu }, token);
+  const navOf = (page: string) => page.match(/<nav>(.*?)<\/nav>/)![1];
+
+  it("publishes sub items in a dropdown under their parent", async () => {
+    const services = await newPage({ title: "Services", status: "published" });
+    const design = await newPage({ title: "Design", status: "published" });
+    const res = await setMenu([
+      { label: "", pageId: services.id, children: [{ label: "", pageId: design.id }, { label: "Blog", url: "https://blog.example.com" }] },
+      { label: "Contact", url: "/contact" },
+    ]);
+    expect(res.status).toBe(200);
+    expect(res.data.menu[0].children).toHaveLength(2);
+    expect(navOf(live("services")!)).toBe(
+      `<div class="hassub"><a href="/sites/${site.id}/services/" aria-haspopup="true">Services</a>` +
+        `<div class="sub"><a href="/sites/${site.id}/design/">Design</a><a href="https://blog.example.com">Blog</a></div></div>` +
+        `<a href="/contact">Contact</a>`
+    );
+  });
+
+  it("only allows one level of sub items", async () => {
+    const res = await setMenu([
+      { label: "A", url: "/a", children: [{ label: "B", url: "/b", children: [{ label: "C", url: "/c" }] }] },
+    ]);
+    expect(res.status).toBe(400);
+    expect(res.data.error).toMatch(/can't have their own sub items/);
+    expect((await setMenu([{ label: "A", url: "/a", children: "x" }])).status).toBe(400);
+    expect((await setMenu([{ label: "A", url: "/a", children: [{ label: "", url: "/b" }] }])).status).toBe(400);
+  });
+
+  it("hides unpublished sub items and keeps a labelled parent whose own page is a draft", async () => {
+    const draftParent = await newPage({ title: "Hidden", status: "draft" });
+    const draftChild = await newPage({ title: "Soon", status: "draft" });
+    const liveChild = await newPage({ title: "Pricing", status: "published" });
+    await setMenu([
+      { label: "Products", pageId: draftParent.id, children: [{ label: "", pageId: draftChild.id }, { label: "", pageId: liveChild.id }] },
+      { label: "", pageId: draftParent.id, children: [{ label: "", pageId: draftChild.id }] }, // nothing live: dropped
+    ]);
+    expect(navOf(live("pricing")!)).toBe(
+      `<div class="hassub"><span class="navlabel" tabindex="0" aria-haspopup="true">Products</span>` +
+        `<div class="sub"><a href="/sites/${site.id}/pricing/">Pricing</a></div></div>`
+    );
+  });
+});
+
+describe("templates and design", () => {
+  const css = (out: string) => out.match(/<style>([\s\S]*?)<\/style>/)![1];
+  const home = (id = site.id) => html(`sites/${id}/index.html`)!;
+
+  it("creates a ready-to-edit site from every template", async () => {
+    const { TEMPLATES } = await import("../shared/templates");
+    for (const t of TEMPLATES) {
+      const res = await call("POST", "/sites", { name: "Sunny Side", template: t.id }, token);
+      expect(res.status).toBe(201);
+      const created = res.data as SiteWithBase;
+      expect(created.design!.layout).toBe(t.design.layout);
+      expect(created.accentColor).toBe(t.accentColor);
+      const pages = (await call("GET", `/sites/${created.id}/pages`, undefined, token)).data as Page[];
+      expect(pages.map((p) => p.slug).sort()).toEqual(t.pages.map((p) => p.slug).sort());
+      expect(pages.every((p) => p.status === "published")).toBe(true);
+
+      const out = home(created.id);
+      expect(out).not.toContain("{name}");
+      expect(out).toContain('class="cover');
+      expect(out).not.toContain('href="#"'); // every button resolves to a real page or address
+      expect(out).not.toContain("page:");
+      if (t.design.layout === "onepage") {
+        expect(out).toContain('<body class="onepage');
+        for (const p of t.pages.slice(1)) expect(out).toContain(`<section class="part" id="${p.slug}">`);
+      } else {
+        for (const p of t.pages.slice(1)) expect(html(`sites/${created.id}/${p.slug}/index.html`)).toBeTruthy();
+      }
+    }
+    expect((await call("POST", "/sites", { name: "X", template: "nope" }, token)).status).toBe(400);
+  });
+
+  it("links buttons to pages in either layout and allows tap-to-call", async () => {
+    await newPage({ title: "Contact", status: "published" });
+    await newPage({
+      title: "Promo",
+      status: "published",
+      blocks: [
+        { type: "button", label: "Get in touch", url: "page:contact" },
+        { type: "button", label: "Call", url: "tel:+61400000000" },
+      ],
+    });
+    expect(live("promo")).toContain(`<a class="btn" href="/sites/${site.id}/contact/">Get in touch</a>`);
+    expect(live("promo")).toContain('<a class="btn" href="tel:+61400000000">Call</a>');
+
+    await call("PUT", `/sites/${site.id}`, { design: { layout: "onepage" } }, token);
+    expect(live("promo")).toContain(`<a class="btn" href="/sites/${site.id}/#contact">Get in touch</a>`);
+    // The home page holds every page as a section and its menu scrolls to them.
+    expect(home()).toContain('<a href="#contact">Contact</a>');
+    expect(home()).toContain('<section class="part" id="promo">');
+    expect(html(`sites/${site.id}/promo/index.html`)).toContain(`<a href="/sites/${site.id}/#contact">Contact</a>`);
+  });
+
+  it("checks design settings and resets to the original look", async () => {
+    const res = await call("PUT", `/sites/${site.id}`, {
+      design: {
+        layout: "sideways",
+        header: "centered",
+        width: "wide",
+        stickyHeader: true,
+        pattern: "dots",
+        colors: { background: "#000000", text: "red;}</style><script>", headerBackground: "#123456" },
+        backgroundImage: 'https://x.test/a.png"),url(javascript:alert(1)',
+      },
+    }, token);
+    const d = res.data.design;
+    expect(d).toMatchObject({ layout: "multi", header: "centered", width: "wide", stickyHeader: true, pattern: "dots", backgroundImage: "" });
+    expect(d.colors).toMatchObject({ background: "#000000", text: "#1f2937", headerBackground: "#123456" });
+    const out = home();
+    expect(out).not.toContain("<script>");
+    expect(out).toContain('<body class="hdr-centered sticky" id="top">');
+    expect(css(out)).toContain("max-width:1080px");
+
+    await call("PUT", `/sites/${site.id}`, { design: { backgroundImage: "media/abc-123.png" } }, token);
+    expect(css(home())).toContain(`url("/sites/${site.id}/media/abc-123.png")`);
+
+    expect((await call("PUT", `/sites/${site.id}`, { design: null }, token)).data.design).toBeUndefined();
+    expect(css(home())).toContain("max-width:720px");
+    expect((await call("PUT", `/sites/${site.id}`, { design: "fancy" }, token)).status).toBe(400);
+  });
+
+  it("renders cover banners safely", async () => {
+    const page = await newPage({
+      title: "Banner",
+      status: "published",
+      blocks: [
+        { type: "cover", heading: "<b>Hi</b>", text: "Welcome", buttonLabel: "Go", buttonUrl: "javascript:alert(1)", image: "media/pic.jpg", height: "huge", align: "left" },
+        { type: "cover", heading: "Plain", text: "", buttonLabel: "", buttonUrl: "", image: "https://evil.test/x.png') ;}", height: "small", align: "center" },
+      ],
+    });
+    expect(page.blocks[0]).toMatchObject({ height: "medium", align: "left", image: "media/pic.jpg" });
+    expect(page.blocks[1]).toMatchObject({ image: "" });
+    const out = live("banner")!;
+    expect(out).toContain('<section class="cover cover-medium cover-left" style="background-image:');
+    expect(out).toContain("&lt;b&gt;Hi&lt;/b&gt;");
+    expect(out).not.toContain("javascript:");
+    expect(out).not.toContain("evil.test");
+  });
+});
+
+describe("template menus", () => {
+  it("orders the menu and one-page sections as the template intends", async () => {
+    const res = await call("POST", "/sites", { name: "Glow", template: "salon" }, token);
+    const out = html(`sites/${res.data.id}/index.html`)!;
+    const order = [...out.matchAll(/<section class="part" id="([a-z-]+)">/g)].map((m) => m[1]);
+    expect(order).toEqual(["home", "services", "reviews", "book"]);
+    expect(out.match(/<nav>(.*?)<\/nav>/)![1]).toBe(
+      '<a href="#top">Home</a><a href="#services">Services &amp; prices</a><a href="#reviews">Reviews</a><a href="#book">Book</a>'
+    );
+  });
+});

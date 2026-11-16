@@ -1,4 +1,6 @@
-import type { BulkAction, MediaItem, Page, Revision, SiteWithBase } from "../shared/types";
+import type { Design } from "../shared/design";
+import type { SiteStyle } from "../shared/style";
+import type { BulkAction, MediaItem, MenuItem, Page, Revision, SiteWithBase } from "../shared/types";
 
 const BASE = "/admin/api";
 const TOKEN_KEY = "lambdahost_token";
@@ -35,7 +37,14 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 }
 
 export type PageInput = Pick<Page, "title" | "slug" | "status" | "blocks"> & { baseUpdatedAt?: string };
-export type SiteInput = Partial<Pick<SiteWithBase, "name" | "tagline" | "accentColor" | "footerText">>;
+export type SiteInput = Partial<Pick<SiteWithBase, "name" | "tagline" | "accentColor" | "footerText">> & {
+  /** null switches back to the automatic menu. */
+  menu?: MenuItem[] | null;
+  /** null resets to the default style. */
+  style?: Partial<SiteStyle> | null;
+  /** null resets to the default design. */
+  design?: Partial<Design> | null;
+};
 
 const pagesPath = (siteId: string, id = "") => `/sites/${siteId}/pages${id && `/${id}`}`;
 
@@ -44,7 +53,8 @@ export const api = {
     request<{ token: string; email: string }>("POST", "/login", { email, password }),
 
   listSites: () => request<SiteWithBase[]>("GET", "/sites"),
-  createSite: (name: string) => request<SiteWithBase>("POST", "/sites", { name }),
+  /** template: one of the ids in shared/templates.ts, or omitted for a blank site. */
+  createSite: (name: string, template?: string) => request<SiteWithBase>("POST", "/sites", { name, template }),
   updateSite: (id: string, input: SiteInput) => request<SiteWithBase>("PUT", `/sites/${id}`, input),
 
   listPages: (siteId: string) => request<Page[]>("GET", pagesPath(siteId)),

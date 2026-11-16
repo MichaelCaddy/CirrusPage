@@ -1,5 +1,8 @@
 import { defineConfig, devices } from "@playwright/test";
 
+// Set PORT to run the tests alongside a dev server you already have open, e.g. PORT=5175.
+const origin = `http://localhost:${process.env.PORT ?? 5174}`;
+
 export default defineConfig({
   testDir: "./e2e",
   forbidOnly: !!process.env.CI,
@@ -7,7 +10,7 @@ export default defineConfig({
   reporter: "list",
   outputDir: "./e2e-results",
   use: {
-    baseURL: "http://localhost:5174",
+    baseURL: origin,
     trace: "retain-on-failure",
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
@@ -15,7 +18,7 @@ export default defineConfig({
   // and can safely share a server that is already running.
   webServer: {
     command: "npm run dev",
-    url: "http://localhost:5174/admin",
+    url: `${origin}/admin`,
     reuseExistingServer: !process.env.CI,
     timeout: 60_000,
   },
