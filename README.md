@@ -48,6 +48,14 @@ npm run test:e2e
 
 Requires the [AWS SAM CLI](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html) and AWS CLI v2.
 
+# AWS CLI v2 (the container runs on x86_64 Linux)
+curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o awscliv2.zip
+unzip awscliv2.zip && sudo ./aws/install
+
+# SAM CLI
+curl -L "https://github.com/aws/aws-sam-cli/releases/latest/download/aws-sam-cli-linux-x86_64.zip" -o sam.zip
+unzip sam.zip -d sam-installation && sudo ./sam-installation/install
+
 ```sh
 # 1. Create the token signing key (once per account and region)
 aws ssm put-parameter --region ap-southeast-2 --name /lambdahost/jwt-secret --type SecureString \
