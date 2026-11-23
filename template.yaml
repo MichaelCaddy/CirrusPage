@@ -48,6 +48,10 @@ Resources:
           KeyType: HASH
         - AttributeName: SK
           KeyType: RANGE
+      # Failed sign-in counters (server/throttle.ts) carry expiresAt and are deleted automatically.
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
       SSESpecification:
         SSEEnabled: true
       PointInTimeRecoverySpecification:
@@ -117,6 +121,34 @@ Resources:
           return r;
         }
 
+  # Security headers for every published site. Pages are plain HTML with inline CSS and no
+  # scripts, so the CSP forbids scripts outright: even if markup were ever injected into a page,
+  # it couldn't run code on the origin that all customer sites share. Keep in sync with
+  # PUBLISHED_SITE_HEADERS in app/dev/server.ts.
+  SiteHeaders:
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: !Sub "${AWS::StackName}-site-headers"
+        SecurityHeadersConfig:
+          ContentSecurityPolicy:
+            ContentSecurityPolicy: "default-src 'none'; img-src 'self' https:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+            Override: true
+          ContentTypeOptions:
+            Override: true
+          FrameOptions:
+            FrameOption: DENY
+            Override: true
+          ReferrerPolicy:
+            ReferrerPolicy: strict-origin-when-cross-origin
+            Override: true
+          # No includeSubdomains: once customers bring their own domains, it would force HTTPS
+          # on their other subdomains too.
+          StrictTransportSecurity:
+            AccessControlMaxAgeSec: 31536000
+            IncludeSubdomains: false
+            Override: true
+
   Distribution:
     Type: AWS::CloudFront::Distribution
     Properties:
@@ -135,6 +167,7 @@ Resources:
           ViewerProtocolPolicy: redirect-to-https
           Compress: true
           CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6 # Managed-CachingOptimized
+          ResponseHeadersPolicyId: !Ref SiteHeaders
           FunctionAssociations:
             - EventType: viewer-request
               FunctionARN: !GetAtt IndexRewrite.FunctionARN
@@ -173,6 +206,17 @@ Resources:
               Action: ssm:GetParameter
               Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${JwtSecretParam}"
       Events:
+        # Sign-in has its own route so it gets its own throttle: flooding it can't slow down
+        # people who are already editing. Per-account limits are in server/throttle.ts.
+        Login:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /admin/api/login
+            Method: POST
+            RouteSettings:
+              ThrottlingBurstLimit: 5
+              ThrottlingRateLimit: 2
         Admin:
           Type: HttpApi
           Properties:

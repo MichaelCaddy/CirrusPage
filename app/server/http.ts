@@ -99,6 +99,7 @@ export const createHandler =
             method,
             parts: path.slice(API_PREFIX.length).split("/").filter(Boolean).map(decodeURIComponent),
             authorization: event.headers.authorization ?? "",
+            sourceIp: event.requestContext.http.sourceIp,
             body: body ?? {},
           },
           presign

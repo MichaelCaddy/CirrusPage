@@ -13,6 +13,17 @@ const ORIGIN = process.env.CDN_URL!;
 const EMAIL = "admin@example.com";
 const PASSWORD = "local-dev-password";
 
+// Mirrors the CloudFront response headers policy in template.yaml (keep the two in sync), so a
+// rendering change that the live CSP would block also breaks visibly during development.
+const PUBLISHED_SITE_HEADERS = {
+  "Content-Security-Policy":
+    "default-src 'none'; img-src 'self' https:; style-src 'unsafe-inline'; " +
+    "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "strict-origin-when-cross-origin",
+};
+
 process.env.PUBLIC_DIR = DEV_PUBLIC_DIR;
 addUser(EMAIL, await hashPassword(PASSWORD));
 
@@ -49,7 +60,9 @@ createServer(async (req, res) => {
     const key = url.pathname.slice(1);
     const object = objects.get(key.endsWith("/") ? `${key}index.html` : key);
     if (!object) return void res.writeHead(404).end("Not found");
-    res.writeHead(200, { "Content-Type": object.contentType ?? "application/octet-stream" }).end(object.body);
+    res
+      .writeHead(200, { "Content-Type": object.contentType ?? "application/octet-stream", ...PUBLISHED_SITE_HEADERS })
+      .end(object.body);
     return;
   }
 
@@ -60,7 +73,7 @@ createServer(async (req, res) => {
     headers: { authorization: req.headers.authorization },
     body: raw.length ? raw.toString() : undefined,
     isBase64Encoded: false,
-    requestContext: { http: { method: req.method } },
+    requestContext: { http: { method: req.method, sourceIp: req.socket.remoteAddress } },
   } as unknown as APIGatewayProxyEventV2);
 
   res.writeHead(result.statusCode ?? 200, result.headers as Record<string, string>);

@@ -36,6 +36,22 @@ const clone = <T>(v: T): T => structuredClone(v);
     case "PutCommand":
       t.set(keyOf(input.TableName, input.Item), clone(input.Item));
       return {};
+    case "UpdateCommand": {
+      // Supports the "ADD <attr> :v SET <attr> = :v, ..." subset that the server uses.
+      const key = keyOf(input.TableName, input.Key);
+      const item = t.get(key) ?? { ...input.Key };
+      const values = input.ExpressionAttributeValues ?? {};
+      const add = /ADD\s+(.+?)(?=\s+SET\b|$)/.exec(input.UpdateExpression)?.[1] ?? "";
+      const set = /SET\s+(.+?)(?=\s+ADD\b|$)/.exec(input.UpdateExpression)?.[1] ?? "";
+      for (const [attr, v] of add.split(",").filter(Boolean).map((p: string) => p.trim().split(/\s+/))) {
+        item[attr] = Number(item[attr] ?? 0) + values[v];
+      }
+      for (const [attr, v] of set.split(",").filter(Boolean).map((p: string) => p.split("=").map((x) => x.trim()))) {
+        item[attr] = values[v];
+      }
+      t.set(key, item);
+      return {};
+    }
     case "DeleteCommand":
       t.delete(keyOf(input.TableName, input.Key));
       return {};

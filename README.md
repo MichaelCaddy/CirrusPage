@@ -72,6 +72,21 @@ npm run create-user -- you@example.com "your-long-password"
 
 The admin app's address is shown as `AdminUrl` in the stack outputs.
 
+### Signing users out and disabling accounts
+
+```bash
+# Sign a user out of every session (e.g. after a password reset or a lost laptop)
+npm run revoke-sessions -- you@example.com
+
+# Also block new sign-ins, or allow them again
+npm run revoke-sessions -- you@example.com --disable
+npm run revoke-sessions -- you@example.com --enable
+```
+
+Revocation takes effect on the user's next request. Deleting the user's record also ends their sessions straight away.
+
+After 5 failed sign-ins for one email, or 20 from one IP address, sign-in is paused for the rest of a 15-minute window.
+
 ## Costs
 
 There are no fixed-price resources such as RDS or containers. DynamoDB is on-demand, and Lambda and API Gateway charge per request, so idle sites cost close to nothing. S3 storage and CloudFront traffic make up most of the remaining bill.

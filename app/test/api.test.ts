@@ -1,4 +1,4 @@
-import { addUser, objects, resetFakes } from "../dev/fakes";
+import { addUser, objects, resetFakes, tables } from "../dev/fakes";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Block, Page, Revision, SiteWithBase } from "../shared/types";
 import { hashPassword } from "../server/auth";
@@ -51,6 +51,57 @@ describe("auth", () => {
     expect((await call("POST", "/login", { email: "ghost@example.com", password: "nope" })).status).toBe(401);
     expect((await call("GET", "/sites")).status).toBe(401);
     expect((await call("GET", "/sites", undefined, `${token}x`)).status).toBe(401);
+  });
+
+  it("locks an email out after repeated failed sign-ins, even with the right password", async () => {
+    for (let i = 0; i < 5; i++) {
+      expect((await call("POST", "/login", { email: "owner@example.com", password: "nope" })).status).toBe(401);
+    }
+    const locked = await call("POST", "/login", { email: " Owner@Example.com ", password: PASSWORD });
+    expect(locked.status).toBe(429);
+    expect(locked.data.error).toMatch(/Too many sign-in attempts/);
+    // Other accounts are unaffected.
+    expect((await call("POST", "/login", { email: "other@example.com", password: PASSWORD })).status).toBe(200);
+  });
+
+  it("limits failed sign-ins per IP across many emails", async () => {
+    const from = (email: string, password: string) =>
+      handler({
+        rawPath: "/admin/api/login",
+        headers: {},
+        body: JSON.stringify({ email, password }),
+        isBase64Encoded: false,
+        requestContext: { http: { method: "POST", sourceIp: "203.0.113.9" } },
+      } as any);
+    for (let i = 0; i < 20; i++) expect((await from(`guess${i}@example.com`, "nope")).statusCode).toBe(401);
+    expect((await from("owner@example.com", PASSWORD)).statusCode).toBe(429);
+    // The same account still works from a different IP.
+    expect((await call("POST", "/login", { email: "owner@example.com", password: PASSWORD })).status).toBe(200);
+  });
+
+  it("clears the email's failure count after a successful sign-in", async () => {
+    for (let i = 0; i < 4; i++) await call("POST", "/login", { email: "owner@example.com", password: "nope" });
+    expect((await call("POST", "/login", { email: "owner@example.com", password: PASSWORD })).status).toBe(200);
+    for (let i = 0; i < 4; i++) await call("POST", "/login", { email: "owner@example.com", password: "nope" });
+    expect((await call("POST", "/login", { email: "owner@example.com", password: PASSWORD })).status).toBe(200);
+  });
+
+  it("rejects existing tokens once sessions are revoked, the user is disabled or deleted", async () => {
+    const users = tables.get("LambdaHostUsers")!;
+    expect((await call("GET", "/sites", undefined, token)).status).toBe(200);
+
+    users.get("owner@example.com")!.tokenVersion = 1; // what scripts/revoke-sessions.ts does
+    expect((await call("GET", "/sites", undefined, token)).status).toBe(401);
+    const fresh = await signIn("owner@example.com");
+    expect((await call("GET", "/sites", undefined, fresh)).status).toBe(200);
+
+    users.get("owner@example.com")!.disabled = true;
+    expect((await call("GET", "/sites", undefined, fresh)).status).toBe(401);
+    expect((await call("POST", "/login", { email: "owner@example.com", password: PASSWORD })).status).toBe(401);
+
+    const other = await signIn("other@example.com");
+    users.delete("other@example.com");
+    expect((await call("GET", "/sites", undefined, other)).status).toBe(401);
   });
 
   it("keeps users out of each other's sites", async () => {

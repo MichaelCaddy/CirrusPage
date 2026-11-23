@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type { BulkAction, Page, Site } from "../shared/types";
-import { login, verifyToken } from "./auth";
+import { login, normalizeEmail, verifyToken } from "./auth";
 import { env } from "./aws";
 import { deleteMedia, IMAGE_TYPES, listMedia, mediaKey, Presign } from "./media";
 import { findTemplate, templatePages } from "../shared/templates";
 import { publishSite } from "./publish";
 import * as store from "./store";
+import { assertLoginAllowed, clearLoginFailures, recordLoginFailure } from "./throttle";
 import { assertStorable, checkSlug, HttpError, sanitizeBlocks, sanitizeSettings, slugify, str, uniqueSlug } from "./validate";
 
 export interface ApiRequest {
@@ -13,6 +14,8 @@ export interface ApiRequest {
   /** Path segments after /admin/api, e.g. ["sites", "<id>", "pages"]. */
   parts: string[];
   authorization: string;
+  /** The caller's IP address, used to limit failed sign-ins. */
+  sourceIp?: string;
   body: any;
 }
 
@@ -254,8 +257,15 @@ export async function handleApi(req: ApiRequest, presign: Presign): Promise<ApiR
     const email = str(body.email, 254);
     const password = str(body.password, 1024);
     if (!email || !password) throw new HttpError(400, "Email and password are required");
+    // Checked before the password, so a locked-out guesser also stops costing scrypt CPU time.
+    const normalized = normalizeEmail(email);
+    await assertLoginAllowed(normalized, req.sourceIp);
     const session = await login(email, password);
-    if (!session) throw new HttpError(401, "Invalid email or password");
+    if (!session) {
+      await recordLoginFailure(normalized, req.sourceIp);
+      throw new HttpError(401, "Invalid email or password");
+    }
+    await clearLoginFailures(normalized);
     return ok(session);
   }
 
