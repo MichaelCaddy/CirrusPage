@@ -68,7 +68,7 @@ async function buildAll() {
     banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' },
     logLevel: "info",
   });
-  writeFileSync(join(LAMBDA_DIR, "package.json"), JSON.stringify({ name: "lambdahost-editor", private: true, type: "module" }));
+  writeFileSync(join(LAMBDA_DIR, "package.json"), JSON.stringify({ name: "lambdahost-editor", version: "1.0.0", private: true, type: "module" }));
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) await buildAll();

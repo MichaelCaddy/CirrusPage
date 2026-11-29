@@ -550,6 +550,28 @@ describe("templates and design", () => {
     expect(out).not.toContain("javascript:");
     expect(out).not.toContain("evil.test");
   });
+
+  it("renders block background pictures safely", async () => {
+    const page = await newPage({
+      title: "Backgrounds",
+      status: "published",
+      blocks: [
+        { type: "paragraph", text: "On a photo", background: { image: "media/bg.jpg", tint: "light" } },
+        { type: "heading", text: "Odd tint", level: 2, background: { image: "media/bg.jpg", tint: "neon" } },
+        { type: "paragraph", text: "Bad image", background: { image: "javascript:alert(1)", tint: "dark" } },
+        { type: "cover", heading: "Hi", text: "", buttonLabel: "", buttonUrl: "", image: "", height: "small", align: "center", background: { image: "media/bg.jpg", tint: "dark" } },
+      ],
+    });
+    expect(page.blocks[0]).toMatchObject({ background: { image: "media/bg.jpg", tint: "light" } });
+    expect(page.blocks[1]).toMatchObject({ background: { tint: "dark" } });
+    expect(page.blocks[2]).not.toHaveProperty("background");
+    expect(page.blocks[3]).not.toHaveProperty("background");
+    const out = live("backgrounds")!;
+    expect(out).toContain('<div class="bgblock bg-light" style="background-image:url(&quot;');
+    expect(out).toContain('<div class="bgblock bg-dark"');
+    expect(out.match(/class="bgblock/g)).toHaveLength(2);
+    expect(out).not.toContain("javascript:");
+  });
 });
 
 describe("template menus", () => {

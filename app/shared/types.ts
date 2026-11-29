@@ -19,16 +19,31 @@ export const TABLE_LIMITS = { maxColumns: 4, maxRows: 20 } as const;
  */
 type Styled = { font?: FontSetting };
 
+/**
+ * A picture behind a block. The tint sits between the picture and the content so text stays
+ * readable: "dark" darkens it and switches the text to white, "light" fades it towards the page
+ * colour, "none" shows the picture as it is.
+ */
+export interface BlockBackground {
+  image: string; // same format as an image block's src
+  tint: BackgroundTint;
+}
+
+export type BackgroundTint = "dark" | "light" | "none";
+
+/** Every block except the cover banner, which has its own background picture, can carry one. */
+type Bg = { background?: BlockBackground };
+
 export type Block =
-  | ({ id: string; type: "heading"; text: string; level: 2 | 3 } & Styled)
-  | ({ id: string; type: "paragraph"; text: string } & Styled)
-  | { id: string; type: "image"; src: string; alt: string }
-  | ({ id: string; type: "button"; label: string; url: string } & Styled)
-  | ({ id: string; type: "list"; ordered: boolean; items: string[] } & Styled)
-  | ({ id: string; type: "quote"; text: string; cite: string } & Styled)
-  | { id: string; type: "divider" }
+  | ({ id: string; type: "heading"; text: string; level: 2 | 3 } & Styled & Bg)
+  | ({ id: string; type: "paragraph"; text: string } & Styled & Bg)
+  | ({ id: string; type: "image"; src: string; alt: string } & Bg)
+  | ({ id: string; type: "button"; label: string; url: string } & Styled & Bg)
+  | ({ id: string; type: "list"; ordered: boolean; items: string[] } & Styled & Bg)
+  | ({ id: string; type: "quote"; text: string; cite: string } & Styled & Bg)
+  | ({ id: string; type: "divider" } & Bg)
   // Lays images and text out side by side. Every row has exactly `columns` cells.
-  | ({ id: string; type: "table"; columns: number; borders: boolean; rows: TableCell[][] } & Styled)
+  | ({ id: string; type: "table"; columns: number; borders: boolean; rows: TableCell[][] } & Styled & Bg)
   // A full-width banner with a background picture (or the accent colour), big heading and a button.
   | {
       id: string;

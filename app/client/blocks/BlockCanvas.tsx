@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { mediaUrl } from "../../shared/render";
 import { FONT_SIZE, FONTS, fontParts, resolveStyle, type FontId, type FontSetting, type TextRole } from "../../shared/style";
-import { TABLE_LIMITS, type Block, type BlockType, type Page, type SiteWithBase, type TableCell } from "../../shared/types";
+import { TABLE_LIMITS, type BackgroundTint, type Block, type BlockType, type Page, type SiteWithBase, type TableCell } from "../../shared/types";
 import { api, errorMessage } from "../api";
 import { MediaPicker } from "../views/MediaLibrary";
 
@@ -184,11 +184,15 @@ function BlockItem({ site, block, selected, canMoveUp, canMoveDown, onSelect, on
   const hasFormatting = ["paragraph", "list", "quote", "table"].includes(block.type);
 
   const custom = "font" in block && block.font ? fontParts(block.font) : null;
+  const bg = block.type !== "cover" && block.background?.image ? block.background : null;
+  const style: Record<string, string> = {};
+  if (custom) Object.assign(style, { "--block-font": custom.family, "--block-size": custom.size });
+  if (bg) style.backgroundImage = `url("${mediaUrl(bg.image, site.publicBase)}")`;
 
   return (
     <div
-      className={`block block-${block.type} ${selected ? "selected" : ""} ${custom ? "customfont" : ""}`}
-      style={custom ? ({ "--block-font": custom.family, "--block-size": custom.size } as React.CSSProperties) : undefined}
+      className={`block block-${block.type} ${selected ? "selected" : ""} ${custom ? "customfont" : ""} ${bg ? `hasbg bg-${bg.tint}` : ""}`}
+      style={custom || bg ? (style as React.CSSProperties) : undefined}
       onClick={(e) => { e.stopPropagation(); onSelect(); }}
       onFocus={onSelect}
     >
@@ -555,6 +559,43 @@ function BlockFont({ site, block, onChange }: { site: SiteWithBase; block: Style
   );
 }
 
+const TINTS: Record<BackgroundTint, string> = {
+  dark: "Darken (white text)",
+  light: "Lighten",
+  none: "None",
+};
+
+/** A picture behind any block except the cover banner, with a tint to keep its text readable. */
+function BlockBackgroundSettings({ site, block, onChange }: {
+  site: SiteWithBase;
+  block: Exclude<Block, { type: "cover" }>;
+  onChange: (b: Block) => void;
+}) {
+  const bg = block.background;
+  return (
+    <div className="stack blockfont">
+      <strong className="fieldlabel">Background picture</strong>
+      <ImageChooser
+        site={site}
+        src={bg?.image ?? ""}
+        alt=""
+        hint=""
+        compact
+        onSrc={(image) => onChange({ ...block, background: image ? { image, tint: bg?.tint ?? "dark" } : undefined })}
+      />
+      {bg && (
+        <label>
+          Tint
+          <select value={bg.tint} onChange={(e) => onChange({ ...block, background: { ...bg, tint: e.target.value as BackgroundTint } })}>
+            {Object.entries(TINTS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </select>
+          <small className="muted">A tint keeps text readable on busy pictures.</small>
+        </label>
+      )}
+    </div>
+  );
+}
+
 /** Chooses where a button goes: one of the site's pages (stored as "page:<slug>"), or any address. */
 function LinkPicker({ value, pages, onChange }: { value: string; pages: Page[]; onChange: (url: string) => void }) {
   const live = pages.filter((p) => p.status !== "trash");
@@ -669,6 +710,7 @@ export function BlockSettings({ site, block, pages, onChange }: { site: SiteWith
       )}
       {block.type === "divider" && <small className="muted">A horizontal line between sections.</small>}
       {isStyled(block) && <BlockFont site={site} block={block} onChange={onChange} />}
+      {block.type !== "cover" && <BlockBackgroundSettings site={site} block={block} onChange={onChange} />}
     </div>
   );
 }

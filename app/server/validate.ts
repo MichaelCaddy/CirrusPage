@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { resolveDesign, type Design } from "../shared/design";
 import { SAFE_LINK } from "../shared/render";
 import { clampSize, DEFAULT_STYLE, isFontId, type FontSetting, type SiteStyle, type TextRole } from "../shared/style";
-import { MAX_MENU_ITEMS, TABLE_LIMITS, type Block, type TableCell, type MenuItem, type MenuLink, type Page, type SiteSettings } from "../shared/types";
+import { MAX_MENU_ITEMS, TABLE_LIMITS, type Block, type BlockBackground, type TableCell, type MenuItem, type MenuLink, type Page, type SiteSettings } from "../shared/types";
 
 export class HttpError extends Error {
   constructor(public status: number, message: string) {
@@ -68,6 +68,14 @@ const blockFont = (raw: any): { font?: FontSetting } =>
     ? { font: sanitizeFont(raw.font, DEFAULT_STYLE.body) }
     : {};
 
+/** A block's background picture, kept only when it has a usable image. */
+const blockBackground = (raw: any): { background?: BlockBackground } => {
+  const image = imageSrc(raw?.background?.image);
+  if (!image) return {};
+  const tint = raw.background.tint;
+  return { background: { image, tint: tint === "light" || tint === "none" ? tint : "dark" } };
+};
+
 /** null switches the site back to the automatic menu. */
 export function sanitizeMenu(v: unknown): MenuItem[] | undefined {
   if (v === null) return undefined;
@@ -108,46 +116,51 @@ export function sanitizeBlocks(v: unknown): Block[] {
   if (!Array.isArray(v)) throw new HttpError(400, "blocks must be an array");
   if (v.length > 200) throw new HttpError(400, "A page can have at most 200 blocks");
   return v.map((raw: any): Block => {
-    const id = str(raw?.id, 64) || randomUUID();
-    switch (raw?.type) {
-      case "heading":
-        return { id, type: "heading", text: str(raw.text, 300), level: raw.level === 3 ? 3 : 2, ...blockFont(raw) };
-      case "paragraph":
-        return { id, type: "paragraph", text: str(raw.text, 20000), ...blockFont(raw) };
-      case "image":
-        return { id, type: "image", src: str(raw.src, 500), alt: str(raw.alt, 300) };
-      case "button":
-        return { id, type: "button", label: str(raw.label, 100), url: str(raw.url, 500), ...blockFont(raw) };
-      case "list":
-        return {
-          id,
-          type: "list",
-          ordered: raw.ordered === true,
-          items: (Array.isArray(raw.items) ? raw.items : []).slice(0, 200).map((i: unknown) => str(i, 2000)),
-          ...blockFont(raw),
-        };
-      case "quote":
-        return { id, type: "quote", text: str(raw.text, 5000), cite: str(raw.cite, 200), ...blockFont(raw) };
-      case "divider":
-        return { id, type: "divider" };
-      case "table":
-        return sanitizeTable(id, raw);
-      case "cover":
-        return {
-          id,
-          type: "cover",
-          heading: str(raw.heading, 200),
-          text: str(raw.text, 1000),
-          buttonLabel: str(raw.buttonLabel, 60),
-          buttonUrl: str(raw.buttonUrl, 500),
-          image: imageSrc(raw.image),
-          height: raw.height === "small" || raw.height === "large" ? raw.height : "medium",
-          align: raw.align === "left" ? "left" : "center",
-        };
-      default:
-        throw new HttpError(400, "Unknown block type");
-    }
+    const block = sanitizeBlock(raw);
+    return block.type === "cover" ? block : { ...block, ...blockBackground(raw) };
   });
+}
+
+function sanitizeBlock(raw: any): Block {
+  const id = str(raw?.id, 64) || randomUUID();
+  switch (raw?.type) {
+    case "heading":
+      return { id, type: "heading", text: str(raw.text, 300), level: raw.level === 3 ? 3 : 2, ...blockFont(raw) };
+    case "paragraph":
+      return { id, type: "paragraph", text: str(raw.text, 20000), ...blockFont(raw) };
+    case "image":
+      return { id, type: "image", src: str(raw.src, 500), alt: str(raw.alt, 300) };
+    case "button":
+      return { id, type: "button", label: str(raw.label, 100), url: str(raw.url, 500), ...blockFont(raw) };
+    case "list":
+      return {
+        id,
+        type: "list",
+        ordered: raw.ordered === true,
+        items: (Array.isArray(raw.items) ? raw.items : []).slice(0, 200).map((i: unknown) => str(i, 2000)),
+        ...blockFont(raw),
+      };
+    case "quote":
+      return { id, type: "quote", text: str(raw.text, 5000), cite: str(raw.cite, 200), ...blockFont(raw) };
+    case "divider":
+      return { id, type: "divider" };
+    case "table":
+      return sanitizeTable(id, raw);
+    case "cover":
+      return {
+        id,
+        type: "cover",
+        heading: str(raw.heading, 200),
+        text: str(raw.text, 1000),
+        buttonLabel: str(raw.buttonLabel, 60),
+        buttonUrl: str(raw.buttonUrl, 500),
+        image: imageSrc(raw.image),
+        height: raw.height === "small" || raw.height === "large" ? raw.height : "medium",
+        align: raw.align === "left" ? "left" : "center",
+      };
+    default:
+      throw new HttpError(400, "Unknown block type");
+  }
 }
 
 function sanitizeTable(id: string, raw: any): Block {

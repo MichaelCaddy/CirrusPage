@@ -247,6 +247,14 @@ legend { padding: 0 4px; font-weight: 600; }
 .block.customfont textarea:not(.canvasalt), .block.customfont .canvasbutton, .block.customfont blockquote {
   font-family: var(--block-font) !important; font-size: var(--block-size) !important;
 }
+/* A block with a background picture; the tint layer matches the published page. */
+.block.hasbg { isolation: isolate; padding: 32px 28px; background-size: cover; background-position: center; }
+.block.hasbg::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; }
+.block.bg-dark { color: #fff; }
+.block.bg-dark::before { background: rgba(0, 0, 0, .5); }
+.block.bg-light::before { background: color-mix(in srgb, var(--site-bg, #fff) 82%, transparent); }
+.block.bg-dark ::placeholder { color: rgba(255, 255, 255, .7); }
+.block.bg-dark .canvascite { color: rgba(255, 255, 255, .85) !important; }
 .blockfont { padding-top: 12px; border-top: 1px solid var(--line); }
 
 /* Site style */

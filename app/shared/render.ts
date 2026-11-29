@@ -133,6 +133,19 @@ function renderBlock(b: Block, o: RenderOptions): string {
   }
 }
 
+/**
+ * Puts a block on its background picture, if it has one. The tint is a layer in the stylesheet,
+ * so the inline style only ever holds the (checked) image address.
+ */
+function renderWithBackground(b: Block, o: RenderOptions): string {
+  const html = renderBlock(b, o);
+  const bg = b.type !== "cover" && b.background ? b.background : undefined;
+  const img = bg ? cssImage(bg.image, o.base) : "";
+  if (!html || !img) return html;
+  const tint = bg!.tint === "light" || bg!.tint === "none" ? bg!.tint : "dark";
+  return `<div class="bgblock bg-${tint}" style="background-image:url(&quot;${escapeHtml(img)}&quot;)">\n${html}\n</div>`;
+}
+
 const STYLES = (accent: string, t: SiteStyle, d: Design, base: string) => {
   const c = d.colors;
   const bgImage = cssImage(d.backgroundImage, base);
@@ -200,7 +213,18 @@ main>.cover:first-child{margin-top:-2rem}
 main>.cover:last-child{margin-bottom:-2rem}
 .part .wrap>.cover:first-child{margin-top:-3.5rem}
 .part .wrap>.cover:last-child{margin-bottom:-3.5rem}
-@media(max-width:600px){.table{grid-template-columns:1fr}}
+.bgblock{position:relative;isolation:isolate;margin:1.5rem 0;padding:2.5rem 2rem;border-radius:8px;overflow:hidden;background-size:cover;background-position:center}
+.bgblock::before{content:"";position:absolute;inset:0;z-index:-1}
+.bg-dark{color:#fff}
+.bg-dark::before{background:rgba(0,0,0,.5)}
+.bg-light::before{background:${rgba(c.background, 0.82)}}
+.bgblock>:first-child{margin-top:0}
+.bgblock>:last-child{margin-bottom:0}
+.bg-dark a:not(.btn),.bg-dark cite{color:#fff}
+.bg-dark h1,.bg-dark h2,.bg-dark h3{color:#fff}
+.bg-dark hr{border-top-color:rgba(255,255,255,.5)}
+.bg-dark .bordered .cell{color:${c.text}}
+@media(max-width:600px){.table{grid-template-columns:1fr}.bgblock{padding:2rem 1.25rem}}
 footer{padding:2rem 1.5rem;text-align:center;color:${muted};${fontCss(t.footer)};border-top:1px solid ${line}}
 `;
 };
@@ -238,7 +262,7 @@ export function renderPage(
     })
     .join("");
   const blockOpts: RenderOptions = { ...opts, pageHref: href };
-  const blocks = (p: Pick<Page, "blocks">) => p.blocks.map((b) => renderBlock(b, blockOpts)).join("\n");
+  const blocks = (p: Pick<Page, "blocks">) => p.blocks.map((b) => renderWithBackground(b, blockOpts)).join("\n");
 
   let main: string;
   if (onePage && isHome) {
