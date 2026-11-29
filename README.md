@@ -90,3 +90,7 @@ After 5 failed sign-ins for one email, or 20 from one IP address, sign-in is pau
 ## Costs
 
 There are no fixed-price resources such as RDS or containers. DynamoDB is on-demand, and Lambda and API Gateway charge per request, so idle sites cost close to nothing. S3 storage and CloudFront traffic make up most of the remaining bill.
+
+## Copyright and licence
+
+Copyright © 2026 Michael Caddy ([github.com/MichaelCaddy](https://github.com/MichaelCaddy)). You're free to use LambdaHost to build and host your own websites, but not to sell websites or hosting to other people. See [LICENSE](LICENSE) for the full terms.
