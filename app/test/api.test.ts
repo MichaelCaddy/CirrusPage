@@ -115,6 +115,91 @@ describe("auth", () => {
   });
 });
 
+describe("users", () => {
+  const user = (email: string) => `/users/${encodeURIComponent(email)}`;
+  const NEW_PASSWORD = "another-long-password";
+
+  it("tells the admin app who is signed in", async () => {
+    expect((await call("GET", "/me", undefined, token)).data).toEqual({ email: "owner@example.com", role: "admin" });
+  });
+
+  it("lets administrators list users without exposing password hashes", async () => {
+    const res = await call("GET", "/users", undefined, token);
+    expect(res.status).toBe(200);
+    expect(res.data.map((u: any) => u.email)).toEqual(["other@example.com", "owner@example.com"]);
+    expect(res.data[0]).toEqual({ email: "other@example.com", role: "admin", disabled: false });
+    expect(JSON.stringify(res.data)).not.toContain("scrypt");
+  });
+
+  it("adds users who can then sign in, and refuses duplicates and weak passwords", async () => {
+    const created = await call("POST", "/users", { email: " New@Example.com ", password: PASSWORD, role: "editor" }, token);
+    expect(created.status).toBe(201);
+    expect(created.data).toMatchObject({ email: "new@example.com", role: "editor", disabled: false });
+    expect(await signIn("new@example.com")).toBeTruthy();
+
+    expect((await call("POST", "/users", { email: "new@example.com", password: PASSWORD }, token)).status).toBe(409);
+    expect((await call("POST", "/users", { email: "x@example.com", password: "short" }, token)).status).toBe(400);
+    expect((await call("POST", "/users", { email: "not-an-email", password: PASSWORD }, token)).status).toBe(400);
+    expect((await call("POST", "/users", { email: "y@example.com", password: PASSWORD, role: "owner" }, token)).status).toBe(400);
+  });
+
+  it("keeps editors out of user management but lets them edit the site", async () => {
+    await call("POST", "/users", { email: "ed@example.com", password: PASSWORD, role: "editor" }, token);
+    const ed = await signIn("ed@example.com");
+    expect((await call("GET", "/me", undefined, ed)).data.role).toBe("editor");
+    expect((await call("GET", "/site", undefined, ed)).status).toBe(200);
+    expect((await call("GET", "/users", undefined, ed)).status).toBe(403);
+    expect((await call("POST", "/users", { email: "z@example.com", password: PASSWORD }, ed)).status).toBe(403);
+    expect((await call("DELETE", user("owner@example.com"), undefined, ed)).status).toBe(403);
+  });
+
+  it("changes roles, and a demoted administrator loses access at once", async () => {
+    const other = await signIn("other@example.com");
+    const res = await call("PUT", user("other@example.com"), { role: "editor" }, token);
+    expect(res.data).toMatchObject({ email: "other@example.com", role: "editor" });
+    expect((await call("GET", "/users", undefined, other)).status).toBe(403);
+    expect((await call("GET", "/site", undefined, other)).status).toBe(200);
+  });
+
+  it("resets passwords and signs the user out everywhere", async () => {
+    const other = await signIn("other@example.com");
+    expect((await call("PUT", user("other@example.com"), { password: NEW_PASSWORD }, token)).status).toBe(200);
+    expect((await call("GET", "/site", undefined, other)).status).toBe(401);
+    expect((await call("POST", "/login", { email: "other@example.com", password: PASSWORD })).status).toBe(401);
+    expect((await call("POST", "/login", { email: "other@example.com", password: NEW_PASSWORD })).status).toBe(200);
+    expect((await call("PUT", user("other@example.com"), { password: "short" }, token)).status).toBe(400);
+  });
+
+  it("disables, re-enables and signs users out", async () => {
+    let other = await signIn("other@example.com");
+    expect((await call("PUT", user("other@example.com"), { disabled: true }, token)).data.disabled).toBe(true);
+    expect((await call("GET", "/site", undefined, other)).status).toBe(401);
+    expect((await call("POST", "/login", { email: "other@example.com", password: PASSWORD })).status).toBe(401);
+
+    expect((await call("PUT", user("other@example.com"), { disabled: false }, token)).data.disabled).toBe(false);
+    other = await signIn("other@example.com");
+    expect((await call("GET", "/site", undefined, other)).status).toBe(200);
+
+    expect((await call("PUT", user("other@example.com"), { signOut: true }, token)).status).toBe(200);
+    expect((await call("GET", "/site", undefined, other)).status).toBe(401);
+  });
+
+  it("deletes users, whose sessions then stop working", async () => {
+    const other = await signIn("other@example.com");
+    expect((await call("DELETE", user("other@example.com"), undefined, token)).status).toBe(200);
+    expect((await call("GET", "/site", undefined, other)).status).toBe(401);
+    expect((await call("DELETE", user("other@example.com"), undefined, token)).status).toBe(404);
+    expect((await call("PUT", user("ghost@example.com"), { role: "admin" }, token)).status).toBe(404);
+  });
+
+  it("won't let administrators change or delete their own account", async () => {
+    for (const [method, body] of [["PUT", { role: "editor" }], ["PUT", { disabled: true }], ["DELETE", undefined]] as const) {
+      expect((await call(method, user("Owner@example.com"), body, token)).status).toBe(400);
+    }
+    expect((await call("GET", "/me", undefined, token)).data.role).toBe("admin");
+  });
+});
+
 describe("behind CloudFront", () => {
   const SECRET = "test-origin-secret";
   const request = (headers: Record<string, string>, body: unknown, sourceIp = "198.51.100.1") =>

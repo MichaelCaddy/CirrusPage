@@ -6,6 +6,8 @@ import { findTemplate, templatePages } from "../shared/templates";
 import { publishSite } from "./publish";
 import * as store from "./store";
 import { assertLoginAllowed, clearLoginFailures, recordLoginFailure } from "./throttle";
+import { createUser, deleteUser, listUsers, updateUser } from "./users";
+import type { SignedInUser } from "./auth";
 import { assertStorable, checkSlug, HttpError, sanitizeBlocks, sanitizeSettings, slugify, str, uniqueSlug } from "./validate";
 
 export interface ApiRequest {
@@ -246,6 +248,24 @@ async function handleMedia(req: ApiRequest, presign: Presign): Promise<ApiResult
   throw notFound();
 }
 
+// ---------- users (administrators only) ----------
+async function handleUsers(req: ApiRequest, me: SignedInUser): Promise<ApiResult> {
+  if (me.role !== "admin") throw new HttpError(403, "Only administrators can manage users");
+  const { method, parts, body } = req;
+  const target = parts[1]; // an email, already URL-decoded by http.ts
+  if (parts.length > 2) throw notFound();
+  if (target === undefined) {
+    if (method === "GET") return ok(await listUsers());
+    if (method === "POST") return ok(await createUser(body), 201);
+  } else if (method === "PUT") {
+    return ok(await updateUser(me, target, body));
+  } else if (method === "DELETE") {
+    await deleteUser(me, target);
+    return ok({ ok: true });
+  }
+  throw notFound();
+}
+
 // ---------- router ----------
 export async function handleApi(req: ApiRequest, presign: Presign): Promise<ApiResult> {
   const { method, parts, body, authorization } = req;
@@ -267,8 +287,11 @@ export async function handleApi(req: ApiRequest, presign: Presign): Promise<ApiR
   }
 
   const token = authorization.replace(/^Bearer /i, "");
-  const email = token ? await verifyToken(token) : null;
-  if (!email) throw new HttpError(401, "Not signed in");
+  const me = token ? await verifyToken(token) : null;
+  if (!me) throw new HttpError(401, "Not signed in");
+
+  if (parts[0] === "me" && parts.length === 1 && method === "GET") return ok(me);
+  if (parts[0] === "users") return handleUsers(req, me);
 
   // Every signed-in user edits the same website.
   const site = await store.getSite();

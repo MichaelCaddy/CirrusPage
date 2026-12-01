@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { GetParameterCommand } from "@aws-sdk/client-ssm";
 import { GetCommand } from "@aws-sdk/lib-dynamodb";
+import type { UserRole } from "../shared/types";
 import { db, env, ssm } from "./aws";
 
 // ---------- passwords: scrypt$<saltHex>$<hashHex> ----------
@@ -39,10 +40,19 @@ const b64 = (v: object | Buffer) =>
 
 const TOKEN_TTL_SECONDS = 8 * 3600;
 
-// Bumping a user's tokenVersion (scripts/revoke-sessions.ts) invalidates every token issued before.
+// Bumping a user's tokenVersion (scripts/revoke-sessions.ts or the Users page) invalidates every
+// token issued before.
 const tokenVersion = (user: Record<string, any>) => Number(user.tokenVersion ?? 0);
 
-const getUser = async (email: string) =>
+/** Users stored without a role predate roles, or were made with create-user, so they are administrators. */
+export const roleOf = (user: Record<string, any>): UserRole => (user.role === "editor" ? "editor" : "admin");
+
+export interface SignedInUser {
+  email: string;
+  role: UserRole;
+}
+
+export const getUser = async (email: string) =>
   (await db.send(new GetCommand({ TableName: env.usersTable, Key: { email } }))).Item;
 
 async function signToken(sub: string, ver: number): Promise<string> {
@@ -53,11 +63,11 @@ async function signToken(sub: string, ver: number): Promise<string> {
 }
 
 /**
- * Returns the signed-in user's email, or null if the token is missing, forged or expired, or the
+ * Returns the signed-in user, or null if the token is missing, forged or expired, or the
  * user has since been deleted, disabled or had their sessions revoked. The user lookup is one
  * DynamoDB read per request, which costs next to nothing and makes revocation immediate.
  */
-export async function verifyToken(token: string): Promise<string | null> {
+export async function verifyToken(token: string): Promise<SignedInUser | null> {
   const [header, payload, sig] = token.split(".");
   if (!header || !payload || !sig) return null;
   const expected = createHmac("sha256", await getSecret()).update(`${header}.${payload}`).digest();
@@ -67,7 +77,7 @@ export async function verifyToken(token: string): Promise<string | null> {
   if (!(data.exp > Date.now() / 1000)) return null;
   const user = await getUser(data.sub);
   if (!user || user.disabled === true || tokenVersion(user) !== (data.ver ?? 0)) return null;
-  return data.sub;
+  return { email: data.sub, role: roleOf(user) };
 }
 
 // Compared against when the user doesn't exist, so response time doesn't reveal valid emails.
@@ -82,5 +92,5 @@ export async function login(emailInput: string, password: string) {
   const ok = await verifyPassword(password, Item?.passwordHash ?? DUMMY_HASH);
   // A disabled account gets the same answer as a wrong password, so its state isn't revealed.
   if (!Item || !ok || Item.disabled === true) return null;
-  return { token: await signToken(email, tokenVersion(Item)), email };
+  return { token: await signToken(email, tokenVersion(Item)), email, role: roleOf(Item) };
 }

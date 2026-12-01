@@ -1,6 +1,6 @@
 import type { Design } from "../shared/design";
 import type { SiteStyle } from "../shared/style";
-import type { BulkAction, MediaItem, MenuItem, Page, Revision, Site } from "../shared/types";
+import type { BulkAction, MediaItem, MenuItem, Page, Revision, Site, UserRole, UserSummary } from "../shared/types";
 
 const BASE = "/admin/api";
 const TOKEN_KEY = "lambdahost_token";
@@ -47,10 +47,16 @@ export type SiteInput = Partial<Pick<Site, "name" | "tagline" | "accentColor" | 
 };
 
 const pagesPath = (id = "") => `/pages${id && `/${id}`}`;
+const userPath = (email: string) => `/users/${encodeURIComponent(email)}`;
+
+/** A new password, disabled: true or signOut: true also signs the user out everywhere. */
+export type UserChange = { role?: UserRole; disabled?: boolean; password?: string; signOut?: true };
 
 export const api = {
   login: (email: string, password: string) =>
     request<{ token: string; email: string }>("POST", "/login", { email, password }),
+
+  me: () => request<{ email: string; role: UserRole }>("GET", "/me"),
 
   /** null until someone sets the website up. */
   getSite: () => request<Site | null>("GET", "/site"),
@@ -69,6 +75,12 @@ export const api = {
   listRevisions: (id: string) => request<Revision[]>("GET", `${pagesPath(id)}/revisions`),
   restoreRevision: (id: string, revisionId: string) =>
     request<Page>("POST", `${pagesPath(id)}/revisions/${encodeURIComponent(revisionId)}/restore`),
+
+  listUsers: () => request<UserSummary[]>("GET", "/users"),
+  createUser: (email: string, password: string, role: UserRole) =>
+    request<UserSummary>("POST", "/users", { email, password, role }),
+  updateUser: (email: string, change: UserChange) => request<UserSummary>("PUT", userPath(email), change),
+  deleteUser: (email: string) => request<unknown>("DELETE", userPath(email)),
 
   listMedia: () => request<MediaItem[]>("GET", "/media"),
   deleteMedia: (file: string) => request<unknown>("DELETE", `/media/${file}`),

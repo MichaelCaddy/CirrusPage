@@ -1,5 +1,6 @@
 // Usage: npm run create-user -- <instance> <email> <password>
-// Adds a login to one instance. Every user of an instance edits its one website.
+// Adds an administrator login to one instance. Every user of an instance edits its one website, and
+// administrators can add further users on the admin app's Users page.
 // Uses your AWS credentials.
 import { loadInstance, useInstance } from "./instance";
 
@@ -24,7 +25,12 @@ try {
   await db.send(
     new PutCommand({
       TableName: env.usersTable,
-      Item: { email: normalizeEmail(email), passwordHash: await hashPassword(password) },
+      Item: {
+        email: normalizeEmail(email),
+        passwordHash: await hashPassword(password),
+        role: "admin",
+        createdAt: new Date().toISOString(),
+      },
       ConditionExpression: "attribute_not_exists(email)",
     })
   );
@@ -39,4 +45,4 @@ try {
   }
   throw err;
 }
-console.log(`Created user ${email} on ${instance.name}`);
+console.log(`Created administrator ${email} on ${instance.name}`);

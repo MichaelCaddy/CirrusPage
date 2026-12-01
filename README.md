@@ -87,9 +87,11 @@ Every resource is also tagged `lambdahost:instance=mysite`, so costs can be spli
 # Create or update an instance. The first deploy also creates its signing key.
 npm run deploy -- mysite
 
-# Add a login for each person who edits that instance's website (passwords at least 12 characters)
+# Add the first administrator login (passwords at least 12 characters)
 npm run create-user -- mysite you@example.com "your-long-password"
 ```
+
+Add everyone else on the admin app's **Users** page (see [Managing users](#managing-users)).
 
 The addresses are shown as `SiteUrl` and `AdminUrl` in the stack outputs. Without a custom domain, both use the CloudFront address (`https://dxxxx.cloudfront.net/` and `…/admin`). The first person to sign in sets the website up by choosing its name and a starting design. After that, every user of that instance sees and edits the same website.
 
@@ -144,6 +146,14 @@ aws s3 rm s3://lambdahost-mysite-<account id>-<region> --recursive   # the bucke
 sam delete --stack-name lambdahost-mysite --region <region>
 aws ssm delete-parameter --name /lambdahost/mysite/jwt-secret --region <region>
 ```
+
+### Managing users
+
+Administrators manage logins on the **Users** page of the admin app. There they can add users, reset passwords, switch a user between administrator and editor, sign a user out everywhere, disable or re-enable an account, and delete it. Editors can change everything about the website but don't see the Users page. Logins made with `create-user`, and any made before roles existed, are administrators.
+
+Nobody can change their own account on the Users page, so an instance always keeps at least one administrator. Resetting a password, disabling an account or deleting it signs that user out straight away.
+
+The scripts below do the same from the command line. They are useful when nobody can sign in as an administrator.
 
 ### Signing users out and disabling accounts
 

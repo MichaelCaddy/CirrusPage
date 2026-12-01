@@ -349,3 +349,24 @@ test("adds a cover banner whose button links to another page", async ({ page }) 
   await live.getByRole("link", { name: "Ask us" }).click();
   await expect(live).toHaveURL(/\/contact\/$/);
 });
+
+test("administrators add editors, who can't manage users", async ({ page }) => {
+  await newSite(page);
+  await page.getByRole("link", { name: "Users" }).click();
+  await expect(page.getByRole("cell", { name: new RegExp(EMAIL) })).toContainText("You");
+
+  const editor = `editor-${randomUUID().slice(0, 8)}@example.com`;
+  await page.getByRole("button", { name: "Add user" }).click();
+  await page.getByLabel("Email").fill(editor);
+  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Add user" }).click();
+  await expect(page.getByRole("status")).toContainText(`Added ${editor}`);
+  await expect(page.getByRole("row", { name: new RegExp(editor) })).toContainText("Editor");
+
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await page.getByLabel("Email").fill(editor);
+  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("link", { name: "Pages" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Users" })).toHaveCount(0);
+});

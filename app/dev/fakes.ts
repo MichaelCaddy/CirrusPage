@@ -26,6 +26,14 @@ const keyOf = (name: string, key: Record<string, any>) =>
 // Mimics DynamoDB returning copies, so code can't accidentally rely on shared references.
 const clone = <T>(v: T): T => structuredClone(v);
 
+const conditionFailed = () =>
+  Object.assign(new Error("The conditional request failed"), { name: "ConditionalCheckFailedException" });
+
+/** Supports the "attribute_exists(...)" condition the server uses to change only existing records. */
+function assertExists(input: any, exists: boolean) {
+  if (/attribute_exists/.test(input.ConditionExpression ?? "") && !exists) throw conditionFailed();
+}
+
 (DynamoDBDocumentClient.prototype as any).send = async (cmd: any) => {
   const input = cmd.input;
   const t = table(input.TableName);
@@ -36,7 +44,7 @@ const clone = <T>(v: T): T => structuredClone(v);
       const key = keyOf(input.TableName, input.Item);
       // Supports the "attribute_not_exists(...)" condition the server uses to create records once.
       if (/attribute_not_exists/.test(input.ConditionExpression ?? "") && t.has(key)) {
-        throw Object.assign(new Error("The conditional request failed"), { name: "ConditionalCheckFailedException" });
+        throw conditionFailed();
       }
       t.set(key, clone(input.Item));
       return {};
@@ -44,22 +52,29 @@ const clone = <T>(v: T): T => structuredClone(v);
     case "UpdateCommand": {
       // Supports the "ADD <attr> :v SET <attr> = :v, ..." subset that the server uses.
       const key = keyOf(input.TableName, input.Key);
+      assertExists(input, t.has(key));
       const item = t.get(key) ?? { ...input.Key };
       const values = input.ExpressionAttributeValues ?? {};
+      const names = input.ExpressionAttributeNames ?? {};
       const add = /ADD\s+(.+?)(?=\s+SET\b|$)/.exec(input.UpdateExpression)?.[1] ?? "";
       const set = /SET\s+(.+?)(?=\s+ADD\b|$)/.exec(input.UpdateExpression)?.[1] ?? "";
       for (const [attr, v] of add.split(",").filter(Boolean).map((p: string) => p.trim().split(/\s+/))) {
         item[attr] = Number(item[attr] ?? 0) + values[v];
       }
       for (const [attr, v] of set.split(",").filter(Boolean).map((p: string) => p.split("=").map((x) => x.trim()))) {
-        item[attr] = values[v];
+        item[names[attr] ?? attr] = values[v];
       }
       t.set(key, item);
+      return input.ReturnValues === "ALL_NEW" ? { Attributes: clone(item) } : {};
+    }
+    case "DeleteCommand": {
+      const key = keyOf(input.TableName, input.Key);
+      assertExists(input, t.has(key));
+      t.delete(key);
       return {};
     }
-    case "DeleteCommand":
-      t.delete(keyOf(input.TableName, input.Key));
-      return {};
+    case "ScanCommand":
+      return { Items: [...t.values()].map(clone) };
     case "QueryCommand": {
       const { ":pk": pk, ":sk": sk } = input.ExpressionAttributeValues;
       const Items = [...t.values()]
@@ -100,8 +115,8 @@ const clone = <T>(v: T): T => structuredClone(v);
 
 (SSMClient.prototype as any).send = async () => ({ Parameter: { Value: "local-development-only-secret" } });
 
-export function addUser(email: string, passwordHash: string) {
-  table("LambdaHostUsers").set(email, { email, passwordHash });
+export function addUser(email: string, passwordHash: string, role?: "admin" | "editor") {
+  table("LambdaHostUsers").set(email, { email, passwordHash, ...(role && { role }) });
 }
 
 export function resetFakes() {

@@ -138,3 +138,14 @@ export interface NavItem extends NavLink {
 }
 
 export type BulkAction = "trash" | "restore" | "publish" | "draft" | "delete";
+
+/** Administrators can also manage users. Logins made with scripts/create-user.ts are administrators. */
+export type UserRole = "admin" | "editor";
+
+/** A login as the admin app sees it. The password hash never leaves the server. */
+export interface UserSummary {
+  email: string;
+  role: UserRole;
+  disabled: boolean;
+  createdAt?: string;
+}

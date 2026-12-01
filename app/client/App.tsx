@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { Site } from "../shared/types";
+import type { Site, UserRole } from "../shared/types";
 import { api, errorMessage, session } from "./api";
 import { navigate, useRoute } from "./router";
 import { Dashboard } from "./views/Dashboard";
@@ -10,6 +10,7 @@ import { PagesList } from "./views/PagesList";
 import { Settings } from "./views/Settings";
 import { Design } from "./views/Design";
 import { Setup } from "./views/Setup";
+import { Users } from "./views/Users";
 
 const MENU = [
   { path: "", label: "Dashboard", icon: "▦" },
@@ -17,6 +18,7 @@ const MENU = [
   { path: "media", label: "Media", icon: "▧" },
   { path: "design", label: "Design", icon: "✎" },
   { path: "settings", label: "Settings", icon: "⚙" },
+  { path: "users", label: "Users", icon: "☺", adminOnly: true },
 ];
 
 export function App() {
@@ -29,15 +31,20 @@ function Admin({ onSignOut }: { onSignOut: () => void }) {
   const route = useRoute();
   // undefined while loading, null when nobody has set the website up yet.
   const [site, setSite] = useState<Site | null | undefined>(undefined);
+  const [role, setRole] = useState<UserRole | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    api.getSite().then(setSite, (e) => setError(errorMessage(e, "Could not load the website")));
+    Promise.all([api.getSite(), api.me()]).then(
+      ([s, me]) => { setSite(s); setRole(me.role); },
+      (e) => setError(errorMessage(e, "Could not load the website"))
+    );
   }, []);
 
   if (error) return <div className="center"><p className="notice error">{error}</p></div>;
   if (site === undefined) return <div className="center muted">Loading…</div>;
 
+  const isAdmin = role === "admin";
   const section = route[0] ?? "";
 
   // The block editor takes over the whole window, leaving more room for writing.
@@ -54,6 +61,8 @@ function Admin({ onSignOut }: { onSignOut: () => void }) {
     view = <MediaLibrary site={site} />;
   } else if (section === "design") {
     view = <Design site={site} onSaved={setSite} />;
+  } else if (section === "users" && isAdmin) {
+    view = <Users me={session.email} />;
   } else if (section === "settings") {
     view = <Settings site={site} onSaved={setSite} />;
   } else {
@@ -72,7 +81,7 @@ function Admin({ onSignOut }: { onSignOut: () => void }) {
       </header>
       {/* Empty during setup, when there is nothing to manage yet. */}
       <nav className="sidemenu">
-        {site && MENU.map((m) => (
+        {site && MENU.filter((m) => isAdmin || !m.adminOnly).map((m) => (
           <a key={m.path} href={`#/${m.path}`} className={section === m.path ? "active" : ""}>
             <span aria-hidden="true">{m.icon}</span> {m.label}
           </a>
