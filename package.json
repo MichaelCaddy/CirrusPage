@@ -8,6 +8,8 @@
     "build": "npm run build -w app",
     "test": "npm run test -w app",
     "test:e2e": "npm run test:e2e -w app",
-    "create-user": "npm run create-user -w app --"
+    "create-user": "npm run create-user -w app --",
+    "revoke-sessions": "npm run revoke-sessions -w app --",
+    "deploy": "npm run deploy -w app --"
   }
 }

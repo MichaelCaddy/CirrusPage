@@ -1,17 +1,22 @@
-// Usage: npm run revoke-sessions -- <email> [--disable | --enable]
+// Usage: npm run revoke-sessions -- <instance> <email> [--disable | --enable]
 // Signs the user out everywhere by bumping their tokenVersion, so every token issued before stops
 // working on its next request. --disable also blocks new sign-ins until --enable is run.
 // Run it after a password reset or when an account may be compromised.
-// Uses your AWS credentials; set USERS_TABLE if the table isn't named LambdaHostUsers.
-import { UpdateCommand } from "@aws-sdk/lib-dynamodb";
-import { normalizeEmail } from "../server/auth";
-import { db, env } from "../server/aws";
+// Uses your AWS credentials.
+import { loadInstance, useInstance } from "./instance";
 
-const [emailArg, flag] = process.argv.slice(2);
+const USAGE = "npm run revoke-sessions -- <instance> <email> [--disable | --enable]";
+const [name, emailArg, flag] = process.argv.slice(2);
+const instance = loadInstance(name, USAGE);
 if (!emailArg || (flag && flag !== "--disable" && flag !== "--enable")) {
-  console.error("Usage: npm run revoke-sessions -- <email> [--disable | --enable]");
+  console.error(`Usage: ${USAGE}`);
   process.exit(1);
 }
+
+useInstance(instance);
+const { UpdateCommand } = await import("@aws-sdk/lib-dynamodb");
+const { normalizeEmail } = await import("../server/auth");
+const { db, env } = await import("../server/aws");
 const email = normalizeEmail(emailArg);
 
 const set = flag ? " SET disabled = :disabled" : "";
@@ -27,7 +32,7 @@ try {
   );
 } catch (err) {
   if ((err as Error).name === "ConditionalCheckFailedException") {
-    console.error(`No user ${email}`);
+    console.error(`No user ${email} on ${instance.name}`);
     process.exit(1);
   }
   throw err;

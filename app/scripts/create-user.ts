@@ -1,12 +1,13 @@
-// Usage: npm run create-user -- <email> <password>
-// Uses your AWS credentials; set USERS_TABLE if the table isn't named LambdaHostUsers.
-import { PutCommand } from "@aws-sdk/lib-dynamodb";
-import { hashPassword } from "../server/auth";
-import { db, env } from "../server/aws";
+// Usage: npm run create-user -- <instance> <email> <password>
+// Adds a login to one instance. Every user of an instance edits its one website.
+// Uses your AWS credentials.
+import { loadInstance, useInstance } from "./instance";
 
-const [email, password] = process.argv.slice(2);
+const USAGE = "npm run create-user -- <instance> <email> <password>";
+const [name, email, password] = process.argv.slice(2);
+const instance = loadInstance(name, USAGE);
 if (!email || !password) {
-  console.error("Usage: npm run create-user -- <email> <password>");
+  console.error(`Usage: ${USAGE}`);
   process.exit(1);
 }
 if (password.length < 12) {
@@ -14,11 +15,28 @@ if (password.length < 12) {
   process.exit(1);
 }
 
-await db.send(
-  new PutCommand({
-    TableName: env.usersTable,
-    Item: { email: email.trim().toLowerCase(), passwordHash: await hashPassword(password) },
-    ConditionExpression: "attribute_not_exists(email)",
-  })
-);
-console.log(`Created user ${email}`);
+useInstance(instance);
+const { PutCommand } = await import("@aws-sdk/lib-dynamodb");
+const { hashPassword, normalizeEmail } = await import("../server/auth");
+const { db, env } = await import("../server/aws");
+
+try {
+  await db.send(
+    new PutCommand({
+      TableName: env.usersTable,
+      Item: { email: normalizeEmail(email), passwordHash: await hashPassword(password) },
+      ConditionExpression: "attribute_not_exists(email)",
+    })
+  );
+} catch (err) {
+  if ((err as Error).name === "ConditionalCheckFailedException") {
+    console.error(`${email} already has a login on ${instance.name}`);
+    process.exit(1);
+  }
+  if ((err as Error).name === "ResourceNotFoundException") {
+    console.error(`No users table for ${instance.name} in ${instance.region}. Has it been deployed?`);
+    process.exit(1);
+  }
+  throw err;
+}
+console.log(`Created user ${email} on ${instance.name}`);

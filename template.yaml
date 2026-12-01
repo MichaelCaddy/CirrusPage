@@ -2,11 +2,17 @@ AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
 Description: LambdaHost - one website, its admin API and static hosting
 
+# One stack is one instance: a website with its own users, content, domain and signing key.
+# Every resource is named lambdahost-<InstanceName>-..., so several instances can run side by
+# side in one account. Deploy with `npm run deploy -- <instance>` (see README).
+
 Parameters:
-  JwtSecretParam:
+  InstanceName:
     Type: String
-    Default: /lambdahost/jwt-secret
-    Description: SSM SecureString holding the JWT signing key (create it before deploying)
+    # Kept short so the bucket name (lambdahost-<instance>-<account>-<region>) fits in 63 characters.
+    AllowedPattern: "^[a-z][a-z0-9-]{0,18}[a-z0-9]$"
+    ConstraintDescription: 2-20 lowercase letters, numbers and hyphens, starting with a letter
+    Description: Short name for this instance, e.g. mysite. Used in every resource name.
   DomainName:
     Type: String
     Default: ""
@@ -37,7 +43,7 @@ Resources:
   UsersTable:
     Type: AWS::DynamoDB::Table
     Properties:
-      TableName: LambdaHostUsers
+      TableName: !Sub "lambdahost-${InstanceName}-users"
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:
         - AttributeName: email
@@ -54,7 +60,7 @@ Resources:
   ContentTable:
     Type: AWS::DynamoDB::Table
     Properties:
-      TableName: LambdaHostContent
+      TableName: !Sub "lambdahost-${InstanceName}-content"
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:
         - AttributeName: PK
@@ -79,6 +85,8 @@ Resources:
   SiteBucket:
     Type: AWS::S3::Bucket
     Properties:
+      # The account and region make the name globally unique, as S3 requires.
+      BucketName: !Sub "lambdahost-${InstanceName}-${AWS::AccountId}-${AWS::Region}"
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
         BlockPublicPolicy: true
@@ -117,7 +125,7 @@ Resources:
     Type: AWS::CloudFront::OriginAccessControl
     Properties:
       OriginAccessControlConfig:
-        Name: !Sub "${AWS::StackName}-oac"
+        Name: !Sub "lambdahost-${InstanceName}-oac"
         OriginAccessControlOriginType: s3
         SigningBehavior: always
         SigningProtocol: sigv4
@@ -126,7 +134,7 @@ Resources:
   IndexRewrite:
     Type: AWS::CloudFront::Function
     Properties:
-      Name: !Sub "${AWS::StackName}-index-rewrite"
+      Name: !Sub "lambdahost-${InstanceName}-index-rewrite"
       AutoPublish: true
       FunctionConfig:
         Comment: Append index.html to directory-style URLs
@@ -147,7 +155,7 @@ Resources:
     Type: AWS::CloudFront::ResponseHeadersPolicy
     Properties:
       ResponseHeadersPolicyConfig:
-        Name: !Sub "${AWS::StackName}-site-headers"
+        Name: !Sub "lambdahost-${InstanceName}-site-headers"
         SecurityHeadersConfig:
           ContentSecurityPolicy:
             ContentSecurityPolicy: "default-src 'none'; img-src 'self' https:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
@@ -173,7 +181,7 @@ Resources:
   AdminViewerIp:
     Type: AWS::CloudFront::Function
     Properties:
-      Name: !Sub "${AWS::StackName}-admin-viewer-ip"
+      Name: !Sub "lambdahost-${InstanceName}-admin-viewer-ip"
       AutoPublish: true
       FunctionConfig:
         Comment: Pass the visitor IP to the admin API
@@ -195,6 +203,7 @@ Resources:
           ignore_checks: [W1030]
     Properties:
       DistributionConfig:
+        Comment: !Sub "LambdaHost ${InstanceName}"
         Enabled: true
         HttpVersion: http2and3
         IPV6Enabled: true
@@ -263,6 +272,7 @@ Resources:
   HttpApi:
     Type: AWS::Serverless::HttpApi
     Properties:
+      Name: !Sub "lambdahost-${InstanceName}-api"
       DefaultRouteSettings:
         ThrottlingBurstLimit: 10
         ThrottlingRateLimit: 5
@@ -271,6 +281,7 @@ Resources:
   EditorFunction:
     Type: AWS::Serverless::Function
     Properties:
+      FunctionName: !Sub "lambdahost-${InstanceName}-editor"
       CodeUri: app/dist/lambda/
       Handler: index.handler
       Timeout: 30
@@ -282,7 +293,9 @@ Resources:
           # Must match the x-origin-verify header CloudFront adds. Requests without it are refused,
           # so the admin is only reachable through CloudFront, not the execute-api address.
           ORIGIN_SECRET: !Select [2, !Split ["/", !Ref AWS::StackId]]
-          JWT_SECRET_PARAM: !Ref JwtSecretParam
+          # Created by the deploy script, one per instance: a session from one instance must not
+          # work on another, even for someone with a login on both.
+          JWT_SECRET_PARAM: !Sub "/lambdahost/${InstanceName}/jwt-secret"
       Policies:
         - DynamoDBReadPolicy:
             TableName: !Ref UsersTable
@@ -293,7 +306,7 @@ Resources:
         - Statement:
             - Effect: Allow
               Action: ssm:GetParameter
-              Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${JwtSecretParam}"
+              Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/lambdahost/${InstanceName}/jwt-secret"
       Events:
         # Sign-in has its own route so it gets its own throttle: flooding it can't slow down
         # people who are already editing. Per-account limits are in server/throttle.ts.
@@ -338,6 +351,11 @@ Resources:
             HostedZoneId: Z2FDTNDATAQYW2
 
 Outputs:
+  InstanceName:
+    Value: !Ref InstanceName
+  UsersTable:
+    Description: Where the create-user and revoke-sessions scripts store logins
+    Value: !Ref UsersTable
   SiteUrl:
     Value: !If [HasDomain, !Sub "https://${DomainName}/", !Sub "https://${Distribution.DomainName}/"]
   AdminUrl:

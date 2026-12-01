@@ -28,7 +28,9 @@ The website is published to the root of the bucket (`/`, `/about/`, `/media/…`
 | `app/dev/` | Local dev server with in-memory stand-ins for AWS |
 | `app/test/` | API tests |
 | `app/e2e/` | Browser tests of the admin app |
-| `template.yaml` | AWS SAM template for all infrastructure |
+| `app/scripts/` | Deploy and user management scripts, run per instance |
+| `instances/` | Optional settings for each instance (`<name>.json`) |
+| `template.yaml` | AWS SAM template for one instance |
 
 ## Local development
 
@@ -52,8 +54,9 @@ Each browser test wipes the dev server's website and sets up a fresh one, so the
 
 ## Deploying
 
-Requires the [AWS SAM CLI](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html) and AWS CLI v2.
+Requires the [AWS SAM CLI](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html) and AWS CLI v2:
 
+```sh
 # AWS CLI v2 (the container runs on x86_64 Linux)
 curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o awscliv2.zip
 unzip awscliv2.zip && sudo ./aws/install
@@ -61,28 +64,62 @@ unzip awscliv2.zip && sudo ./aws/install
 # SAM CLI
 curl -L "https://github.com/aws/aws-sam-cli/releases/latest/download/aws-sam-cli-linux-x86_64.zip" -o sam.zip
 unzip sam.zip -d sam-installation && sudo ./sam-installation/install
-
-```sh
-# 1. Create the token signing key (once per account and region)
-aws ssm put-parameter --region ap-southeast-2 --name /lambdahost/jwt-secret --type SecureString \
-  --value "$(openssl rand -base64 48)"
-
-# 2. Build and deploy (samconfig.toml sets the region to ap-southeast-2)
-npm run build
-sam build
-sam deploy --guided
-
-# 3. Create a login for each person who edits the site (passwords at least 12 characters)
-npm run create-user -- you@example.com "your-long-password"
 ```
 
-The admin app's address is shown as `AdminUrl` in the stack outputs, and the website's as `SiteUrl`. Without a custom domain, both use the CloudFront address (`https://dxxxx.cloudfront.net/` and `…/admin`). The first person to sign in sets the website up by choosing its name and a starting design. After that, every user sees and edits the same website.
+### Instances
 
-### Using your own domain
+Each deployment is an **instance**: one website with its own users, content, domain and signing key, in its own CloudFormation stack. You give every instance a short name (2–20 lowercase letters, numbers and hyphens, starting with a letter), and all its AWS resources are named after it, so several instances can run in one account and be managed independently.
 
-To serve the site at, say, `https://mysite.mydomain.com` and the admin at `https://mysite.mydomain.com/admin`:
+For an instance called `mysite`:
 
-1. **Request a certificate in us-east-1.** CloudFront only uses certificates from that region, wherever the stack is deployed.
+| Resource | Name |
+| --- | --- |
+| CloudFormation stack | `lambdahost-mysite` |
+| DynamoDB tables | `lambdahost-mysite-users`, `lambdahost-mysite-content` |
+| S3 bucket | `lambdahost-mysite-<account id>-<region>` |
+| Lambda function | `lambdahost-mysite-editor` |
+| API, CloudFront functions and policies | `lambdahost-mysite-…` |
+| Token signing key (SSM) | `/lambdahost/mysite/jwt-secret` |
+
+Every resource is also tagged `lambdahost:instance=mysite`, so costs can be split by instance in Cost Explorer once you activate that tag as a cost allocation tag.
+
+```sh
+# Create or update an instance. The first deploy also creates its signing key.
+npm run deploy -- mysite
+
+# Add a login for each person who edits that instance's website (passwords at least 12 characters)
+npm run create-user -- mysite you@example.com "your-long-password"
+```
+
+The addresses are shown as `SiteUrl` and `AdminUrl` in the stack outputs. Without a custom domain, both use the CloudFront address (`https://dxxxx.cloudfront.net/` and `…/admin`). The first person to sign in sets the website up by choosing its name and a starting design. After that, every user of that instance sees and edits the same website.
+
+#### Instance settings
+
+Optional settings for an instance go in `instances/<name>.json`. The deploy script reads this file every time, so it is the single place to change them:
+
+```json
+{
+  "region": "ap-southeast-2",
+  "domainName": "mysite.mydomain.com",
+  "certificateArn": "arn:aws:acm:us-east-1:123456789012:certificate/…",
+  "hostedZoneId": "Z0123456789ABC"
+}
+```
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `region` | `ap-southeast-2` | Where the instance runs. The user scripts use it too. |
+| `domainName` | none | Custom hostname for the site and its admin. |
+| `certificateArn` | none | ACM certificate in **us-east-1** covering `domainName`. Required with `domainName`. |
+| `hostedZoneId` | none | Route 53 zone for `domainName`. When set, the DNS records are created for you. |
+
+Removing a setting and deploying again removes it from the instance.
+
+#### Using your own domain
+
+To serve an instance at `https://mysite.mydomain.com`, with the admin at `https://mysite.mydomain.com/admin`:
+
+1. **Request a certificate in us-east-1.** CloudFront only uses certificates from that region, wherever the instance runs.
 
    ```sh
    aws acm request-certificate --region us-east-1 --domain-name mysite.mydomain.com --validation-method DNS
@@ -90,29 +127,33 @@ To serve the site at, say, `https://mysite.mydomain.com` and the admin at `https
      --query "Certificate.DomainValidationOptions[0].ResourceRecord"
    ```
 
-   Add the CNAME record that the second command shows to your domain's DNS, then wait for the certificate's status to become `ISSUED` (usually a few minutes).
+   Add the CNAME record that the second command shows to your domain's DNS, then wait for the certificate's status to become `ISSUED` (usually a few minutes). A wildcard certificate such as `*.mydomain.com` can serve several instances.
 
-2. **Deploy with the domain.** Add the parameters to `parameter_overrides` in `samconfig.toml` so that every later deploy keeps them:
+2. **Add `domainName` and `certificateArn`** (and `hostedZoneId` if the DNS is in Route 53) to `instances/mysite.json`, then run `npm run deploy -- mysite`.
 
-   ```toml
-   parameter_overrides = "JwtSecretParam=\"/lambdahost/jwt-secret\" DomainName=\"mysite.mydomain.com\" CertificateArn=\"arn:aws:acm:us-east-1:...\""
-   ```
+3. **Point the domain at CloudFront** (skip this if you set `hostedZoneId`). Create a CNAME record from `mysite.mydomain.com` to the `CloudFrontDomain` stack output (`dxxxx.cloudfront.net`).
 
-   If the domain's DNS is in Route 53, also add `HostedZoneId=\"Z...\"` and the stack creates the DNS records for you. Then run `sam deploy`.
+A root domain such as `mydomain.com` can't have a CNAME record. Use Route 53 with `hostedZoneId`, or a DNS provider that supports ALIAS or ANAME records.
 
-3. **Point the domain at CloudFront** (skip this if you gave a `HostedZoneId`). Create a CNAME record from `mysite.mydomain.com` to the `CloudFrontDomain` stack output (`dxxxx.cloudfront.net`).
+#### Removing an instance
 
-A root domain such as `mydomain.com` can't have a CNAME record. Use Route 53 with `HostedZoneId`, or a DNS provider that supports ALIAS or ANAME records.
+This permanently deletes the instance's website, uploads and users:
+
+```sh
+aws s3 rm s3://lambdahost-mysite-<account id>-<region> --recursive   # the bucket must be empty first
+sam delete --stack-name lambdahost-mysite --region <region>
+aws ssm delete-parameter --name /lambdahost/mysite/jwt-secret --region <region>
+```
 
 ### Signing users out and disabling accounts
 
-```bash
+```sh
 # Sign a user out of every session (e.g. after a password reset or a lost laptop)
-npm run revoke-sessions -- you@example.com
+npm run revoke-sessions -- mysite you@example.com
 
 # Also block new sign-ins, or allow them again
-npm run revoke-sessions -- you@example.com --disable
-npm run revoke-sessions -- you@example.com --enable
+npm run revoke-sessions -- mysite you@example.com --disable
+npm run revoke-sessions -- mysite you@example.com --enable
 ```
 
 Revocation takes effect on the user's next request. Deleting the user's record also ends their sessions straight away.

@@ -1,12 +1,7 @@
 version = 0.1
 
-[default.global.parameters]
-region = "ap-southeast-2"
-
+# Deploy with `npm run deploy -- <instance>`. The script passes the stack name, region and
+# parameters for that instance, so nothing instance-specific belongs in this file.
 [default.deploy.parameters]
-stack_name = "lambdahost-dev-stack"
 resolve_s3 = true
-s3_prefix = "lambdahost-dev-stack"
 capabilities = "CAPABILITY_IAM"
-parameter_overrides = "JwtSecretParam=\"/lambdahost/jwt-secret\""
-image_repositories = []

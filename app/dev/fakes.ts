@@ -22,7 +22,7 @@ const table = (name: string) => {
   return tables.get(name)!;
 };
 const keyOf = (name: string, key: Record<string, any>) =>
-  name.includes("Users") ? String(key.email) : `${key.PK}|${key.SK}`;
+  /users/i.test(name) ? String(key.email) : `${key.PK}|${key.SK}`;
 // Mimics DynamoDB returning copies, so code can't accidentally rely on shared references.
 const clone = <T>(v: T): T => structuredClone(v);
 
@@ -112,5 +112,5 @@ export function resetFakes() {
 /** Removes the website and its files but keeps the users. */
 export function resetContent() {
   objects.clear();
-  for (const [name, t] of tables) if (!name.includes("Users")) t.clear();
+  for (const [name, t] of tables) if (!/users/i.test(name)) t.clear();
 }
