@@ -40,10 +40,13 @@ async function signIn(page: Page) {
   await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
 }
 
-/** Signs in and creates a new blank website, leaving it selected. Returns its public address. */
+/**
+ * Wipes the dev server's website, signs in and sets up a new one through the setup screen.
+ * Returns its public address. Users are kept, so the sign-in details stay the same.
+ */
 async function newSite(page: Page, template?: string) {
+  expect((await page.request.post("/__dev/reset")).ok()).toBe(true);
   await signIn(page);
-  await page.goto("/admin#/sites");
   await page.getByLabel("Your business name").fill(`Site ${randomUUID().slice(0, 8)}`);
   if (template) await page.getByRole("button", { name: `Use this design: ${template}` }).click();
   else await page.getByLabel("Or start with a blank site").check();
@@ -146,12 +149,13 @@ test("asks before leaving with unsaved changes", async ({ page }) => {
   await newSite(page);
   await startPage(page, "Leaving Test");
 
-  page.once("dialog", (d) => d.dismiss());
-  await page.getByTitle("Back to pages").click();
+  // Waits for each dialog before answering it: a listener registered early could catch the wrong one.
+  const leave = async () => (await Promise.all([page.waitForEvent("dialog"), page.getByTitle("Back to pages").click()]))[0];
+
+  await (await leave()).dismiss();
   await expect(page.getByLabel("Page title")).toHaveValue("Leaving Test"); // stayed put
 
-  page.once("dialog", (d) => d.accept());
-  await page.getByTitle("Back to pages").click();
+  await (await leave()).accept();
   await expect(page.getByRole("heading", { name: "Pages" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Leaving Test" })).toBeHidden(); // never saved
 });
@@ -175,7 +179,7 @@ test("uploads an image and publishes it", async ({ page }) => {
   await newSite(page);
   await startPage(page, "Gallery");
   await addBlock(page, "Image");
-  await page.locator('input[type="file"]').setInputFiles({ name: "dot.png", mimeType: "image/png", buffer: PNG });
+  await page.getByRole("group").locator('input[type="file"]').setInputFiles({ name: "dot.png", mimeType: "image/png", buffer: PNG });
   await expect(page.locator("img.canvasimage")).toBeVisible();
   await page.getByLabel("Alternative text").fill("A single dot");
 

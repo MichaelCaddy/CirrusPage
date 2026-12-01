@@ -33,12 +33,11 @@ export const presignUpload: Presign = (key, contentType) =>
     Fields: { "Content-Type": contentType, "Cache-Control": "public, max-age=31536000, immutable" },
   });
 
-const prefixFor = (siteId: string) => `sites/${siteId}/media/`;
+const prefix = "media/";
 
-export const mediaKey = (siteId: string, file: string) => `${prefixFor(siteId)}${file}`;
+export const mediaKey = (file: string) => `${prefix}${file}`;
 
-export async function listMedia(siteId: string): Promise<MediaItem[]> {
-  const prefix = prefixFor(siteId);
+export async function listMedia(): Promise<MediaItem[]> {
   const items: MediaItem[] = [];
   let token: string | undefined;
   do {
@@ -50,7 +49,7 @@ export async function listMedia(siteId: string): Promise<MediaItem[]> {
       items.push({
         file,
         src: `media/${file}`,
-        url: `${env.cdnUrl}/${o.Key}`,
+        url: `/${o.Key}`, // the admin and the site share one domain
         size: o.Size ?? 0,
         uploadedAt: (o.LastModified ?? new Date()).toISOString(),
       });
@@ -60,5 +59,5 @@ export async function listMedia(siteId: string): Promise<MediaItem[]> {
   return items.sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt));
 }
 
-export const deleteMedia = (siteId: string, file: string) =>
-  s3.send(new DeleteObjectCommand({ Bucket: env.bucket, Key: mediaKey(siteId, file) }));
+export const deleteMedia = (file: string) =>
+  s3.send(new DeleteObjectCommand({ Bucket: env.bucket, Key: mediaKey(file) }));

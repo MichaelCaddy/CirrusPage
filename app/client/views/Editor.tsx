@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { resolveDesign } from "../../shared/design";
 import { buildNav, onePageSections, renderPage } from "../../shared/render";
 import { resolveStyle, styleVars } from "../../shared/style";
-import type { Block, NavItem, Page, Revision, SiteWithBase } from "../../shared/types";
+import type { Block, NavItem, Page, Revision, Site } from "../../shared/types";
 import { api, errorMessage } from "../api";
 import { BlockCanvas, BlockSettings, GrowingText } from "../blocks/BlockCanvas";
 import { useUndoable } from "../blocks/useUndoable";
@@ -19,7 +19,7 @@ const toDraft = ({ title, slug, status, blocks }: Page): Draft => ({ title, slug
 const BLANK: Draft = { title: "", slug: "", status: "draft", blocks: [] };
 
 /** Makes the editing canvas look like the published site: colours, fonts and width. */
-const canvasStyle = (site: SiteWithBase) => {
+const canvasStyle = (site: Site) => {
   const d = resolveDesign(site.design);
   return {
     "--site-accent": site.accentColor,
@@ -29,13 +29,13 @@ const canvasStyle = (site: SiteWithBase) => {
   } as React.CSSProperties;
 };
 
-export function Editor({ site, pageId }: { site: SiteWithBase; pageId: string | null }) {
+export function Editor({ site, pageId }: { site: Site; pageId: string | null }) {
   const [page, setPage] = useState<Page | null>(null);
   const [allPages, setAllPages] = useState<Page[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
-    api.listPages(site.id).then(
+    api.listPages().then(
       (pages) => {
         setAllPages(pages);
         if (pageId) {
@@ -46,7 +46,7 @@ export function Editor({ site, pageId }: { site: SiteWithBase; pageId: string | 
       },
       (e) => setLoadError(errorMessage(e, "Could not load the page"))
     );
-  }, [site.id, pageId]);
+  }, [pageId]);
 
   if (loadError) {
     return (
@@ -61,7 +61,7 @@ export function Editor({ site, pageId }: { site: SiteWithBase; pageId: string | 
   return <EditorForm site={site} page={page} allPages={allPages} />;
 }
 
-function EditorForm({ site, page: initial, allPages }: { site: SiteWithBase; page: Page | null; allPages: Page[] }) {
+function EditorForm({ site, page: initial, allPages }: { site: Site; page: Page | null; allPages: Page[] }) {
   const [page, setPage] = useState(initial);
   const [saved, setSaved] = useState<Draft>(initial ? toDraft(initial) : BLANK);
   const history = useUndoable<Draft>(saved);
@@ -102,8 +102,8 @@ function EditorForm({ site, page: initial, allPages }: { site: SiteWithBase; pag
     try {
       const input = { ...draft, status };
       const result = page
-        ? await api.updatePage(site.id, page.id, { ...input, baseUpdatedAt: page.updatedAt })
-        : await api.createPage(site.id, input);
+        ? await api.updatePage(page.id, { ...input, baseUpdatedAt: page.updatedAt })
+        : await api.createPage(input);
       setUnsavedChanges(false);
       if (!page) {
         // A new page now has an id: move to its permanent editor URL.
@@ -141,7 +141,7 @@ function EditorForm({ site, page: initial, allPages }: { site: SiteWithBase; pag
   async function moveToTrash() {
     if (!page || !confirm(`Move "${page.title}" to the trash? It will be removed from the live site.`)) return;
     try {
-      await api.bulkPages(site.id, [page.id], "trash");
+      await api.bulkPages([page.id], "trash");
       setUnsavedChanges(false);
       navigate("pages");
     } catch (err) {
@@ -152,7 +152,7 @@ function EditorForm({ site, page: initial, allPages }: { site: SiteWithBase; pag
   async function restoreFromTrash() {
     if (!page) return;
     try {
-      const pages = await api.bulkPages(site.id, [page.id], "restore");
+      const pages = await api.bulkPages([page.id], "restore");
       const restored = pages.find((p) => p.id === page.id)!;
       setPage(restored);
       setSaved(toDraft(restored));
@@ -171,7 +171,7 @@ function EditorForm({ site, page: initial, allPages }: { site: SiteWithBase; pag
     setMessage({ text: result.status === "published" ? "Revision restored and published." : "Revision restored." });
   }
 
-  const live = `${site.publicBase}${isHome ? "/" : `/${saved.slug}/`}`;
+  const live = isHome ? "/" : `/${saved.slug}/`;
 
   return (
     <div className="editor">
@@ -270,7 +270,7 @@ function EditorForm({ site, page: initial, allPages }: { site: SiteWithBase; pag
 }
 
 interface PageSettingsProps {
-  site: SiteWithBase;
+  site: Site;
   page: Page | null;
   draft: Draft;
   saved: Draft;
@@ -315,20 +315,20 @@ function PageSettings({ site, page, draft, saved, isHome, busy, dirty, onSlug, o
   );
 }
 
-function Revisions({ site, page, dirty, onRestored }: { site: SiteWithBase; page: Page; dirty: boolean; onRestored: (p: Page) => void }) {
+function Revisions({ site, page, dirty, onRestored }: { site: Site; page: Page; dirty: boolean; onRestored: (p: Page) => void }) {
   const [revisions, setRevisions] = useState<Revision[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(() => {
     setError(null);
-    api.listRevisions(site.id, page.id).then(setRevisions, (e) => setError(errorMessage(e, "Could not load revisions")));
-  }, [site.id, page.id]);
+    api.listRevisions(page.id).then(setRevisions, (e) => setError(errorMessage(e, "Could not load revisions")));
+  }, [page.id]);
 
   async function restore(r: Revision) {
     const warning = dirty ? " Your unsaved changes will be lost." : "";
     if (!confirm(`Restore the version from ${new Date(r.savedAt).toLocaleString()}?${warning}`)) return;
     try {
-      onRestored(await api.restoreRevision(site.id, page.id, r.id));
+      onRestored(await api.restoreRevision(page.id, r.id));
       setRevisions(null);
     } catch (err) {
       setError(errorMessage(err, "Could not restore that revision"));
@@ -359,7 +359,7 @@ const DEVICES = [
 ];
 
 function PreviewModal({ site, draft, isHome, allPages, pageId, onClose }: {
-  site: SiteWithBase;
+  site: Site;
   draft: Draft;
   isHome: boolean;
   allPages: Page[];
@@ -371,12 +371,12 @@ function PreviewModal({ site, draft, isHome, allPages, pageId, onClose }: {
   // Rendered by the same code that writes the static files, so this matches what gets published.
   const html = useMemo(() => {
     const others = allPages.filter((p) => p.id !== pageId);
-    const self = { ...draft, id: pageId ?? "new", siteId: site.id, updatedAt: "", slug: draft.slug || "preview", status: "published" as const };
+    const self = { ...draft, id: pageId ?? "new", updatedAt: "", slug: draft.slug || "preview", status: "published" as const };
     const pages = [...others, isHome ? { ...self, slug: "home" } : self];
     const nav: NavItem[] = buildNav(pages, site.menu);
     // A one-page site's home page shows every other page as a section, so preview that too.
     const sections = isHome && resolveDesign(site.design).layout === "onepage" ? onePageSections(pages, nav) : undefined;
-    return renderPage(site, isHome ? { ...self, slug: "home" } : self, nav, { base: site.publicBase, preview: true, sections });
+    return renderPage(site, isHome ? { ...self, slug: "home" } : self, nav, { base: "", preview: true, sections });
   }, [site, draft, isHome, allPages, pageId]);
 
   return (

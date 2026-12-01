@@ -16,6 +16,7 @@ export const env = {
   get usersTable() { return process.env.USERS_TABLE ?? "LambdaHostUsers"; },
   get contentTable() { return process.env.CONTENT_TABLE ?? "LambdaHostContent"; },
   get bucket() { return process.env.SITE_BUCKET!; },
-  get cdnUrl() { return process.env.CDN_URL!; },
+  /** Set when deployed behind CloudFront, which adds it to every request (see http.ts). */
+  get originSecret() { return process.env.ORIGIN_SECRET ?? ""; },
   get jwtParam() { return process.env.JWT_SECRET_PARAM!; },
 };

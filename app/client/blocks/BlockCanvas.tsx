@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { mediaUrl } from "../../shared/render";
 import { FONT_SIZE, FONTS, fontParts, resolveStyle, type FontId, type FontSetting, type TextRole } from "../../shared/style";
-import { TABLE_LIMITS, type BackgroundTint, type Block, type BlockType, type Page, type SiteWithBase, type TableCell } from "../../shared/types";
+import { TABLE_LIMITS, type BackgroundTint, type Block, type BlockType, type Page, type Site, type TableCell } from "../../shared/types";
 import { api, errorMessage } from "../api";
 import { MediaPicker } from "../views/MediaLibrary";
 
@@ -73,7 +73,7 @@ function Inserter({ onInsert, always }: { onInsert: (type: BlockType) => void; a
 }
 
 interface CanvasProps {
-  site: SiteWithBase;
+  site: Site;
   blocks: Block[];
   selectedId: string | null;
   onSelect: (id: string | null) => void;
@@ -132,7 +132,7 @@ export function BlockCanvas({ site, blocks, selectedId, onSelect, onChange }: Ca
 }
 
 interface ItemProps {
-  site: SiteWithBase;
+  site: Site;
   block: Block;
   selected: boolean;
   canMoveUp: boolean;
@@ -187,7 +187,7 @@ function BlockItem({ site, block, selected, canMoveUp, canMoveDown, onSelect, on
   const bg = block.type !== "cover" && block.background?.image ? block.background : null;
   const style: Record<string, string> = {};
   if (custom) Object.assign(style, { "--block-font": custom.family, "--block-size": custom.size });
-  if (bg) style.backgroundImage = `url("${mediaUrl(bg.image, site.publicBase)}")`;
+  if (bg) style.backgroundImage = `url("${mediaUrl(bg.image, "")}")`;
 
   return (
     <div
@@ -274,7 +274,7 @@ function ListBody({ block, textRef, activeItem, onChange }: {
 }
 
 function BlockBody({ site, block, textRef, activeItem, onChange, setText }: {
-  site: SiteWithBase;
+  site: Site;
   block: Block;
   textRef: React.MutableRefObject<HTMLTextAreaElement | null>;
   activeItem: React.MutableRefObject<number>;
@@ -342,12 +342,12 @@ function BlockBody({ site, block, textRef, activeItem, onChange, setText }: {
 }
 
 function CoverBody({ site, block, onChange }: {
-  site: SiteWithBase;
+  site: Site;
   block: Extract<Block, { type: "cover" }>;
   onChange: (b: Block) => void;
 }) {
   const bg = block.image
-    ? { backgroundImage: `linear-gradient(rgba(0,0,0,.45),rgba(0,0,0,.45)),url("${mediaUrl(block.image, site.publicBase)}")` }
+    ? { backgroundImage: `linear-gradient(rgba(0,0,0,.45),rgba(0,0,0,.45)),url("${mediaUrl(block.image, "")}")` }
     : undefined;
   return (
     <div className={`canvascover cover-${block.height} ${block.align === "left" ? "cover-left" : ""}`} style={bg}>
@@ -365,7 +365,7 @@ function CoverBody({ site, block, onChange }: {
 
 /** Shows an image (or a placeholder) with buttons to upload one or pick from the media library. */
 export function ImageChooser({ site, src, alt, hint, compact, onSrc }: {
-  site: SiteWithBase;
+  site: Site;
   src: string;
   alt: string;
   hint: string;
@@ -382,7 +382,7 @@ export function ImageChooser({ site, src, alt, hint, compact, onSrc }: {
     setBusy(true);
     setError(null);
     try {
-      onSrc(await api.uploadImage(site.id, file));
+      onSrc(await api.uploadImage(file));
     } catch (err) {
       setError(errorMessage(err, "Upload failed"));
     } finally {
@@ -393,7 +393,7 @@ export function ImageChooser({ site, src, alt, hint, compact, onSrc }: {
   return (
     <>
       {src ? (
-        <img className="canvasimage" src={mediaUrl(src, site.publicBase)} alt={alt} />
+        <img className="canvasimage" src={mediaUrl(src, "")} alt={alt} />
       ) : !compact && (
         <div className="imageplaceholder">
           <strong>Image</strong>
@@ -439,7 +439,7 @@ export const resizeTable = (block: TableBlock, columns: number): TableBlock => (
 });
 
 function TableBody({ site, block, textRef, activeItem, onChange }: {
-  site: SiteWithBase;
+  site: Site;
   block: TableBlock;
   textRef: React.MutableRefObject<HTMLTextAreaElement | null>;
   activeItem: React.MutableRefObject<number>;
@@ -517,7 +517,7 @@ const roleFor = (b: StyledBlock): TextRole => {
  * Lets one block use its own font. Turning it on copies the site's current font and size, and
  * both are saved on the block, so later changes to the site style don't affect it.
  */
-function BlockFont({ site, block, onChange }: { site: SiteWithBase; block: StyledBlock; onChange: (b: Block) => void }) {
+function BlockFont({ site, block, onChange }: { site: Site; block: StyledBlock; onChange: (b: Block) => void }) {
   const inherited = resolveStyle(site.style)[roleFor(block)];
   const font = block.font;
   const set = (changes: Partial<FontSetting>) => onChange({ ...block, font: { ...(font ?? inherited), ...changes } });
@@ -567,7 +567,7 @@ const TINTS: Record<BackgroundTint, string> = {
 
 /** A picture behind any block except the cover banner, with a tint to keep its text readable. */
 function BlockBackgroundSettings({ site, block, onChange }: {
-  site: SiteWithBase;
+  site: Site;
   block: Exclude<Block, { type: "cover" }>;
   onChange: (b: Block) => void;
 }) {
@@ -626,7 +626,7 @@ function LinkPicker({ value, pages, onChange }: { value: string; pages: Page[]; 
 }
 
 /** The inspector's "Block" tab: options that don't belong on the canvas itself. */
-export function BlockSettings({ site, block, pages, onChange }: { site: SiteWithBase; block: Block; pages: Page[]; onChange: (b: Block) => void }) {
+export function BlockSettings({ site, block, pages, onChange }: { site: Site; block: Block; pages: Page[]; onChange: (b: Block) => void }) {
   return (
     <div className="stack pad">
       <strong>{labelFor(block.type)}</strong>

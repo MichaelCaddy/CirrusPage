@@ -13,7 +13,8 @@ export class HttpError extends Error {
 export const str = (v: unknown, max: number): string => (typeof v === "string" ? v.slice(0, max) : "");
 
 const SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-const RESERVED_SLUGS = new Set(["media"]); // sites/<id>/media/ holds uploads
+// media/ holds uploads and /admin is the admin app, so pages can't use either address.
+const RESERVED_SLUGS = new Set(["media", "admin"]);
 
 export const slugify = (s: string) =>
   s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);

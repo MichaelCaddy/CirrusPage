@@ -1,6 +1,6 @@
-import { addUser, objects, resetFakes, tables } from "../dev/fakes";
+import { addUser, objects, resetContent, resetFakes, tables } from "../dev/fakes";
 import { beforeEach, describe, expect, it } from "vitest";
-import type { Block, Page, Revision, SiteWithBase } from "../shared/types";
+import type { Block, Page, Revision, Site } from "../shared/types";
 import { hashPassword } from "../server/auth";
 import { createHandler } from "../server/http";
 
@@ -22,10 +22,10 @@ const signIn = async (email: string) => (await call("POST", "/login", { email, p
 const html = (key: string) => objects.get(key)?.body.toString();
 
 let token: string;
-let site: SiteWithBase;
+let site: Site;
 
-const pagePath = (id = "") => `/sites/${site.id}/pages${id && `/${id}`}`;
-const live = (slug: string) => html(`sites/${site.id}/${slug}/index.html`);
+const pagePath = (id = "") => `/pages${id && `/${id}`}`;
+const live = (slug: string) => html(`${slug}/index.html`);
 
 async function newPage(fields: Record<string, unknown>) {
   const res = await call("POST", pagePath(), fields, token);
@@ -42,15 +42,15 @@ beforeEach(async () => {
   addUser("owner@example.com", hash);
   addUser("other@example.com", hash);
   token = await signIn("owner@example.com");
-  site = (await call("POST", "/sites", { name: "Acme" }, token)).data;
+  site = (await call("POST", "/site", { name: "Acme" }, token)).data;
 });
 
 describe("auth", () => {
   it("rejects bad credentials and missing tokens", async () => {
     expect((await call("POST", "/login", { email: "owner@example.com", password: "nope" })).status).toBe(401);
     expect((await call("POST", "/login", { email: "ghost@example.com", password: "nope" })).status).toBe(401);
-    expect((await call("GET", "/sites")).status).toBe(401);
-    expect((await call("GET", "/sites", undefined, `${token}x`)).status).toBe(401);
+    expect((await call("GET", "/site")).status).toBe(401);
+    expect((await call("GET", "/site", undefined, `${token}x`)).status).toBe(401);
   });
 
   it("locks an email out after repeated failed sign-ins, even with the right password", async () => {
@@ -88,33 +88,86 @@ describe("auth", () => {
 
   it("rejects existing tokens once sessions are revoked, the user is disabled or deleted", async () => {
     const users = tables.get("LambdaHostUsers")!;
-    expect((await call("GET", "/sites", undefined, token)).status).toBe(200);
+    expect((await call("GET", "/site", undefined, token)).status).toBe(200);
 
     users.get("owner@example.com")!.tokenVersion = 1; // what scripts/revoke-sessions.ts does
-    expect((await call("GET", "/sites", undefined, token)).status).toBe(401);
+    expect((await call("GET", "/site", undefined, token)).status).toBe(401);
     const fresh = await signIn("owner@example.com");
-    expect((await call("GET", "/sites", undefined, fresh)).status).toBe(200);
+    expect((await call("GET", "/site", undefined, fresh)).status).toBe(200);
 
     users.get("owner@example.com")!.disabled = true;
-    expect((await call("GET", "/sites", undefined, fresh)).status).toBe(401);
+    expect((await call("GET", "/site", undefined, fresh)).status).toBe(401);
     expect((await call("POST", "/login", { email: "owner@example.com", password: PASSWORD })).status).toBe(401);
 
     const other = await signIn("other@example.com");
     users.delete("other@example.com");
-    expect((await call("GET", "/sites", undefined, other)).status).toBe(401);
+    expect((await call("GET", "/site", undefined, other)).status).toBe(401);
   });
 
-  it("keeps users out of each other's sites", async () => {
+  it("gives every user the same website", async () => {
     const other = await signIn("other@example.com");
-    expect((await call("GET", "/sites", undefined, other)).data).toEqual([]);
-    expect((await call("GET", `/sites/${site.id}`, undefined, other)).status).toBe(404);
-    expect((await call("GET", pagePath(), undefined, other)).status).toBe(404);
+    expect((await call("GET", "/site", undefined, other)).data).toEqual(site);
+    const page = (await call("POST", pagePath(), { title: "Shared", status: "published" }, other)).data as Page;
+    const pages = (await call("GET", pagePath(), undefined, token)).data as Page[];
+    expect(pages.map((p) => p.id)).toContain(page.id);
+    await call("PUT", "/site", { name: "Renamed by other" }, other);
+    expect((await call("GET", "/site", undefined, token)).data.name).toBe("Renamed by other");
+  });
+});
+
+describe("behind CloudFront", () => {
+  const SECRET = "test-origin-secret";
+  const request = (headers: Record<string, string>, body: unknown, sourceIp = "198.51.100.1") =>
+    handler({
+      rawPath: "/admin/api/login",
+      headers,
+      body: JSON.stringify(body),
+      isBase64Encoded: false,
+      requestContext: { http: { method: "POST", sourceIp } },
+    } as any);
+
+  beforeEach(() => {
+    process.env.ORIGIN_SECRET = SECRET;
+    return () => void delete process.env.ORIGIN_SECRET;
+  });
+
+  it("refuses requests that didn't come through CloudFront", async () => {
+    const login = { email: "owner@example.com", password: PASSWORD };
+    expect((await request({}, login)).statusCode).toBe(403);
+    expect((await request({ "x-origin-verify": "wrong" }, login)).statusCode).toBe(403);
+    expect((await request({ "x-origin-verify": SECRET }, login)).statusCode).toBe(200);
+  });
+
+  it("limits failed sign-ins by the visitor's IP, not CloudFront's", async () => {
+    // All requests arrive from the same CloudFront server but from two different visitors.
+    const from = (ip: string, email: string, password: string) =>
+      request({ "x-origin-verify": SECRET, "x-viewer-ip": ip }, { email, password }, "130.176.0.1");
+    for (let i = 0; i < 20; i++) expect((await from("203.0.113.9", `guess${i}@example.com`, "nope")).statusCode).toBe(401);
+    expect((await from("203.0.113.9", "owner@example.com", PASSWORD)).statusCode).toBe(429);
+    expect((await from("192.0.2.44", "owner@example.com", PASSWORD)).statusCode).toBe(200);
+  });
+});
+
+describe("setup", () => {
+  it("reports no website until one is set up, and blocks page and settings changes until then", async () => {
+    resetContent();
+    expect((await call("GET", "/site", undefined, token)).data).toBeNull();
+    expect((await call("GET", pagePath(), undefined, token)).status).toBe(409);
+    expect((await call("PUT", "/site", { name: "X" }, token)).status).toBe(409);
+    expect((await call("POST", "/site", { name: "Acme" }, token)).status).toBe(201);
+    expect(html("index.html")).toContain("Welcome to Acme");
+  });
+
+  it("sets the website up only once", async () => {
+    const res = await call("POST", "/site", { name: "Second" }, token);
+    expect(res.status).toBe(409);
+    expect((await call("GET", "/site", undefined, token)).data.name).toBe("Acme");
   });
 });
 
 describe("pages", () => {
   it("publishes a home page when a site is created", () => {
-    expect(html(`sites/${site.id}/index.html`)).toContain("Welcome to Acme");
+    expect(html("index.html")).toContain("Welcome to Acme");
   });
 
   it("keeps drafts off the live site until they are published", async () => {
@@ -125,7 +178,7 @@ describe("pages", () => {
     const res = await save(page, { status: "published" });
     expect(res.data.status).toBe("published");
     expect(live("about-us")).toContain("About Us");
-    expect(html(`sites/${site.id}/index.html`)).toContain(`/sites/${site.id}/about-us/`); // in the menu
+    expect(html("index.html")).toContain(`/about-us/`); // in the menu
   });
 
   it("moves the published file when the address changes", async () => {
@@ -141,6 +194,8 @@ describe("pages", () => {
     expect((await call("POST", pagePath(), { title: "X", slug: "team" }, token)).status).toBe(409);
     expect((await call("POST", pagePath(), { title: "X", slug: "media" }, token)).status).toBe(400);
     expect((await newPage({ title: "Media" })).slug).toBe("media-page");
+    expect((await call("POST", pagePath(), { title: "X", slug: "admin" }, token)).status).toBe(400);
+    expect((await newPage({ title: "Admin" })).slug).toBe("admin-page");
   });
 
   it("detects conflicting edits", async () => {
@@ -222,36 +277,36 @@ describe("content safety", () => {
 
 describe("media", () => {
   it("only signs uploads for allowed image types", async () => {
-    const path = `/sites/${site.id}/media`;
+    const path = "/media";
     expect((await call("POST", path, { contentType: "image/svg+xml" }, token)).status).toBe(400);
     const res = await call("POST", path, { contentType: "image/png" }, token);
     expect(res.data.src).toMatch(/^media\/.+\.png$/);
-    expect(res.data.fields.key).toBe(`sites/${site.id}/${res.data.src}`);
+    expect(res.data.fields.key).toBe(res.data.src);
   });
 
   it("lists and deletes only this site's uploads", async () => {
-    objects.set(`sites/${site.id}/media/a.png`, { body: Buffer.from("x"), lastModified: new Date() });
-    const path = `/sites/${site.id}/media`;
+    objects.set(`media/a.png`, { body: Buffer.from("x"), lastModified: new Date() });
+    const path = "/media";
     const listed = await call("GET", path, undefined, token);
     expect(listed.data.map((m: { src: string }) => m.src)).toEqual(["media/a.png"]);
 
     expect((await call("DELETE", `${path}/..%2Fsecret`, undefined, token)).status).toBe(400);
     await call("DELETE", `${path}/a.png`, undefined, token);
-    expect(objects.has(`sites/${site.id}/media/a.png`)).toBe(false);
+    expect(objects.has(`media/a.png`)).toBe(false);
   });
 
   it("leaves uploads in place when publishing", async () => {
-    objects.set(`sites/${site.id}/media/a.png`, { body: Buffer.from("x"), lastModified: new Date() });
-    await call("PUT", `/sites/${site.id}`, { name: "Renamed" }, token);
-    expect(objects.has(`sites/${site.id}/media/a.png`)).toBe(true);
-    expect(html(`sites/${site.id}/index.html`)).toContain("Renamed");
+    objects.set(`media/a.png`, { body: Buffer.from("x"), lastModified: new Date() });
+    await call("PUT", "/site", { name: "Renamed" }, token);
+    expect(objects.has(`media/a.png`)).toBe(true);
+    expect(html("index.html")).toContain("Renamed");
   });
 });
 
 describe("header menu", () => {
-  const home = () => html(`sites/${site.id}/index.html`)!;
+  const home = () => html("index.html")!;
   const navOf = (page: string) => page.match(/<nav>(.*?)<\/nav>/)![1];
-  const setMenu = (menu: unknown) => call("PUT", `/sites/${site.id}`, { menu }, token);
+  const setMenu = (menu: unknown) => call("PUT", "/site", { menu }, token);
 
   it("lists published pages automatically until a custom menu is set", async () => {
     await newPage({ title: "About", status: "published" });
@@ -273,7 +328,7 @@ describe("header menu", () => {
 
     for (const page of [home(), live("about")!]) {
       expect(navOf(page)).toBe(
-        `<a href="https://docs.example.com">Docs</a><a href="/sites/${site.id}/about/">About</a>`
+        `<a href="https://docs.example.com">Docs</a><a href="/about/">About</a>`
       );
     }
 
@@ -288,7 +343,7 @@ describe("header menu", () => {
 
   it("keeps the menu when other settings change", async () => {
     await setMenu([{ label: "Docs", url: "/docs" }]);
-    const res = await call("PUT", `/sites/${site.id}`, { tagline: "Hi" }, token);
+    const res = await call("PUT", "/site", { tagline: "Hi" }, token);
     expect(res.data.menu).toHaveLength(1);
   });
 
@@ -322,7 +377,7 @@ describe("table block", () => {
 
     const out = live("team")!;
     expect(out).toContain('<div class="table cols-2 bordered">');
-    expect(out).toContain(`<img src="/sites/${site.id}/media/a.png" alt="Ana" loading="lazy">`);
+    expect(out).toContain(`<img src="/media/a.png" alt="Ana" loading="lazy">`);
     expect(out).toContain("<strong>Ana</strong> runs &lt;b&gt;ops&lt;/b&gt;");
     expect(out.match(/<div class="cell">/g)).toHaveLength(4);
     expect(out).not.toContain("extra column");
@@ -348,8 +403,8 @@ describe("table block", () => {
 describe("site settings", () => {
   it("shows the accent colour on the home page as well as sub pages", async () => {
     await newPage({ title: "About", status: "published" });
-    await call("PUT", `/sites/${site.id}`, { accentColor: "#ff0000" }, token);
-    for (const out of [html(`sites/${site.id}/index.html`)!, live("about")!]) {
+    await call("PUT", "/site", { accentColor: "#ff0000" }, token);
+    for (const out of [html("index.html")!, live("about")!]) {
       expect(out).toMatch(/header\{[^}]*border-top:4px solid #ff0000/);
       expect(out).toMatch(/\.brand\{[^}]*color:#ff0000/);
     }
@@ -357,16 +412,16 @@ describe("site settings", () => {
 });
 
 describe("site style", () => {
-  const setStyle = (style: unknown) => call("PUT", `/sites/${site.id}`, { style }, token);
+  const setStyle = (style: unknown) => call("PUT", "/site", { style }, token);
   const css = (out: string) => out.match(/<style>([\s\S]*?)<\/style>/)![1];
 
   it("defaults to the original look and applies saved fonts to every page", async () => {
     await newPage({ title: "About", status: "published" });
-    expect(css(html(`sites/${site.id}/index.html`)!)).toContain("body{margin:0;font-family:Georgia, serif;font-size:18px");
+    expect(css(html("index.html")!)).toContain("body{margin:0;font-family:Georgia, serif;font-size:18px");
 
     const res = await setStyle({ heading: { font: "mono", size: 40 }, body: { font: "verdana", size: 17 } });
     expect(res.status).toBe(200);
-    for (const out of [html(`sites/${site.id}/index.html`)!, live("about")!]) {
+    for (const out of [html("index.html")!, live("about")!]) {
       expect(css(out)).toContain('h2{font-family:"Courier New", Courier, monospace;font-size:40px}');
       expect(css(out)).toContain("font-family:Verdana, Geneva, sans-serif;font-size:17px;line-height:1.7");
       expect(css(out)).toContain("footer{"); // parts not set keep their defaults
@@ -374,7 +429,7 @@ describe("site style", () => {
     }
 
     // Saving other settings keeps the style; null resets it.
-    expect((await call("PUT", `/sites/${site.id}`, { tagline: "Hi" }, token)).data.style.heading.size).toBe(40);
+    expect((await call("PUT", "/site", { tagline: "Hi" }, token)).data.style.heading.size).toBe(40);
     expect((await setStyle(null)).data.style).toBeUndefined();
     expect(css(live("about")!)).toContain("h2{font-family:system-ui");
   });
@@ -382,7 +437,7 @@ describe("site style", () => {
   it("only accepts known fonts and sensible sizes", async () => {
     const res = await setStyle({ body: { font: "Comic Sans</style><script>", size: "18px;}</style><script>" }, title: { font: "times", size: 500 }, junk: { font: "mono", size: 12 } });
     expect(res.data.style).toEqual({ body: { font: "georgia", size: 18 }, title: { font: "times", size: 96 } });
-    expect(html(`sites/${site.id}/index.html`)).not.toContain("<script>");
+    expect(html("index.html")).not.toContain("<script>");
     expect((await setStyle("big")).status).toBe(400);
   });
 
@@ -409,7 +464,7 @@ describe("site style", () => {
 });
 
 describe("header menu sub items", () => {
-  const setMenu = (menu: unknown) => call("PUT", `/sites/${site.id}`, { menu }, token);
+  const setMenu = (menu: unknown) => call("PUT", "/site", { menu }, token);
   const navOf = (page: string) => page.match(/<nav>(.*?)<\/nav>/)![1];
 
   it("publishes sub items in a dropdown under their parent", async () => {
@@ -422,8 +477,8 @@ describe("header menu sub items", () => {
     expect(res.status).toBe(200);
     expect(res.data.menu[0].children).toHaveLength(2);
     expect(navOf(live("services")!)).toBe(
-      `<div class="hassub"><a href="/sites/${site.id}/services/" aria-haspopup="true">Services</a>` +
-        `<div class="sub"><a href="/sites/${site.id}/design/">Design</a><a href="https://blog.example.com">Blog</a></div></div>` +
+      `<div class="hassub"><a href="/services/" aria-haspopup="true">Services</a>` +
+        `<div class="sub"><a href="/design/">Design</a><a href="https://blog.example.com">Blog</a></div></div>` +
         `<a href="/contact">Contact</a>`
     );
   });
@@ -448,28 +503,29 @@ describe("header menu sub items", () => {
     ]);
     expect(navOf(live("pricing")!)).toBe(
       `<div class="hassub"><span class="navlabel" tabindex="0" aria-haspopup="true">Products</span>` +
-        `<div class="sub"><a href="/sites/${site.id}/pricing/">Pricing</a></div></div>`
+        `<div class="sub"><a href="/pricing/">Pricing</a></div></div>`
     );
   });
 });
 
 describe("templates and design", () => {
   const css = (out: string) => out.match(/<style>([\s\S]*?)<\/style>/)![1];
-  const home = (id = site.id) => html(`sites/${id}/index.html`)!;
+  const home = () => html("index.html")!;
 
   it("creates a ready-to-edit site from every template", async () => {
     const { TEMPLATES } = await import("../shared/templates");
     for (const t of TEMPLATES) {
-      const res = await call("POST", "/sites", { name: "Sunny Side", template: t.id }, token);
+      resetContent();
+      const res = await call("POST", "/site", { name: "Sunny Side", template: t.id }, token);
       expect(res.status).toBe(201);
-      const created = res.data as SiteWithBase;
+      const created = res.data as Site;
       expect(created.design!.layout).toBe(t.design.layout);
       expect(created.accentColor).toBe(t.accentColor);
-      const pages = (await call("GET", `/sites/${created.id}/pages`, undefined, token)).data as Page[];
+      const pages = (await call("GET", pagePath(), undefined, token)).data as Page[];
       expect(pages.map((p) => p.slug).sort()).toEqual(t.pages.map((p) => p.slug).sort());
       expect(pages.every((p) => p.status === "published")).toBe(true);
 
-      const out = home(created.id);
+      const out = home();
       expect(out).not.toContain("{name}");
       expect(out).toContain('class="cover');
       expect(out).not.toContain('href="#"'); // every button resolves to a real page or address
@@ -478,10 +534,11 @@ describe("templates and design", () => {
         expect(out).toContain('<body class="onepage');
         for (const p of t.pages.slice(1)) expect(out).toContain(`<section class="part" id="${p.slug}">`);
       } else {
-        for (const p of t.pages.slice(1)) expect(html(`sites/${created.id}/${p.slug}/index.html`)).toBeTruthy();
+        for (const p of t.pages.slice(1)) expect(live(p.slug)).toBeTruthy();
       }
     }
-    expect((await call("POST", "/sites", { name: "X", template: "nope" }, token)).status).toBe(400);
+    resetContent();
+    expect((await call("POST", "/site", { name: "X", template: "nope" }, token)).status).toBe(400);
   });
 
   it("links buttons to pages in either layout and allows tap-to-call", async () => {
@@ -494,19 +551,19 @@ describe("templates and design", () => {
         { type: "button", label: "Call", url: "tel:+61400000000" },
       ],
     });
-    expect(live("promo")).toContain(`<a class="btn" href="/sites/${site.id}/contact/">Get in touch</a>`);
+    expect(live("promo")).toContain(`<a class="btn" href="/contact/">Get in touch</a>`);
     expect(live("promo")).toContain('<a class="btn" href="tel:+61400000000">Call</a>');
 
-    await call("PUT", `/sites/${site.id}`, { design: { layout: "onepage" } }, token);
-    expect(live("promo")).toContain(`<a class="btn" href="/sites/${site.id}/#contact">Get in touch</a>`);
+    await call("PUT", "/site", { design: { layout: "onepage" } }, token);
+    expect(live("promo")).toContain(`<a class="btn" href="/#contact">Get in touch</a>`);
     // The home page holds every page as a section and its menu scrolls to them.
     expect(home()).toContain('<a href="#contact">Contact</a>');
     expect(home()).toContain('<section class="part" id="promo">');
-    expect(html(`sites/${site.id}/promo/index.html`)).toContain(`<a href="/sites/${site.id}/#contact">Contact</a>`);
+    expect(html(`promo/index.html`)).toContain(`<a href="/#contact">Contact</a>`);
   });
 
   it("checks design settings and resets to the original look", async () => {
-    const res = await call("PUT", `/sites/${site.id}`, {
+    const res = await call("PUT", "/site", {
       design: {
         layout: "sideways",
         header: "centered",
@@ -525,12 +582,12 @@ describe("templates and design", () => {
     expect(out).toContain('<body class="hdr-centered sticky" id="top">');
     expect(css(out)).toContain("max-width:1080px");
 
-    await call("PUT", `/sites/${site.id}`, { design: { backgroundImage: "media/abc-123.png" } }, token);
-    expect(css(home())).toContain(`url("/sites/${site.id}/media/abc-123.png")`);
+    await call("PUT", "/site", { design: { backgroundImage: "media/abc-123.png" } }, token);
+    expect(css(home())).toContain(`url("/media/abc-123.png")`);
 
-    expect((await call("PUT", `/sites/${site.id}`, { design: null }, token)).data.design).toBeUndefined();
+    expect((await call("PUT", "/site", { design: null }, token)).data.design).toBeUndefined();
     expect(css(home())).toContain("max-width:720px");
-    expect((await call("PUT", `/sites/${site.id}`, { design: "fancy" }, token)).status).toBe(400);
+    expect((await call("PUT", "/site", { design: "fancy" }, token)).status).toBe(400);
   });
 
   it("renders cover banners safely", async () => {
@@ -576,8 +633,9 @@ describe("templates and design", () => {
 
 describe("template menus", () => {
   it("orders the menu and one-page sections as the template intends", async () => {
-    const res = await call("POST", "/sites", { name: "Glow", template: "salon" }, token);
-    const out = html(`sites/${res.data.id}/index.html`)!;
+    resetContent();
+    await call("POST", "/site", { name: "Glow", template: "salon" }, token);
+    const out = html("index.html")!;
     const order = [...out.matchAll(/<section class="part" id="([a-z-]+)">/g)].map((m) => m[1]);
     expect(order).toEqual(["home", "services", "reviews", "book"]);
     expect(out.match(/<nav>(.*?)<\/nav>/)![1]).toBe(

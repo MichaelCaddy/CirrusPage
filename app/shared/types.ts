@@ -93,19 +93,15 @@ export interface SiteSettings {
   design?: Partial<Design>;
 }
 
+/** The one website this installation hosts. */
 export interface Site extends SiteSettings {
-  id: string;
   createdAt: string;
 }
-
-/** A site as returned by the API, with the public URL it is served from. */
-export type SiteWithBase = Site & { publicBase: string };
 
 export type PageStatus = "draft" | "published" | "trash";
 
 export interface Page {
   id: string;
-  siteId: string;
   title: string;
   slug: string; // "home" is exported as the site's index.html
   status: PageStatus;

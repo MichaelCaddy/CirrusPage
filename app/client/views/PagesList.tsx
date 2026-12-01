@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import type { BulkAction, Page, SiteWithBase } from "../../shared/types";
+import type { BulkAction, Page, Site } from "../../shared/types";
 import { api, errorMessage } from "../api";
 
 type Tab = "all" | Page["status"];
@@ -13,7 +13,7 @@ const TABS: { id: Tab; label: string }[] = [
 
 const STATUS_LABEL: Record<Page["status"], string> = { published: "Published", draft: "Draft", trash: "In trash" };
 
-export function PagesList({ site }: { site: SiteWithBase }) {
+export function PagesList({ site }: { site: Site }) {
   const [pages, setPages] = useState<Page[] | null>(null);
   const [tab, setTab] = useState<Tab>("all");
   const [search, setSearch] = useState("");
@@ -23,8 +23,8 @@ export function PagesList({ site }: { site: SiteWithBase }) {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    api.listPages(site.id).then(setPages, (e) => setError(errorMessage(e, "Could not load pages")));
-  }, [site.id]);
+    api.listPages().then(setPages, (e) => setError(errorMessage(e, "Could not load pages")));
+  }, []);
 
   const counts = useMemo(() => {
     const c: Record<Tab, number> = { all: 0, published: 0, draft: 0, trash: 0 };
@@ -67,14 +67,14 @@ export function PagesList({ site }: { site: SiteWithBase }) {
   const applyBulk = (ids: string[], action: BulkAction) =>
     run(async () => {
       if (action === "delete" && !confirm(`Permanently delete ${ids.length === 1 ? "this page" : `${ids.length} pages`}? This can't be undone.`)) return;
-      setPages(await api.bulkPages(site.id, ids, action));
+      setPages(await api.bulkPages(ids, action));
       setSelected(new Set());
       setBulkAction("");
     }, "That action failed");
 
   const duplicate = (page: Page) =>
     run(async () => {
-      const copy = await api.duplicatePage(site.id, page.id);
+      const copy = await api.duplicatePage(page.id);
       setPages((ps) => [...(ps ?? []), copy]);
     }, "Could not duplicate the page");
 
@@ -176,7 +176,7 @@ export function PagesList({ site }: { site: SiteWithBase }) {
                         <a href={`#/pages/${p.id}`}>Edit</a>
                         <button className="textlink" disabled={busy} onClick={() => duplicate(p)}>Duplicate</button>
                         {p.status === "published" && (
-                          <a href={`${site.publicBase}${address}`} target="_blank" rel="noreferrer">View</a>
+                          <a href={address} target="_blank" rel="noreferrer">View</a>
                         )}
                         {!home && (
                           <button className="textlink danger" disabled={busy} onClick={() => applyBulk([p.id], "trash")}>Trash</button>

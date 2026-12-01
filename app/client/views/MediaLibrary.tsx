@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { MediaItem, SiteWithBase } from "../../shared/types";
+import type { MediaItem, Site } from "../../shared/types";
 import { api, errorMessage } from "../api";
 
 const ACCEPT = "image/png,image/jpeg,image/webp,image/gif";
@@ -8,7 +8,7 @@ const formatSize = (bytes: number) =>
   bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 
 interface GridProps {
-  site: SiteWithBase;
+  site: Site;
   /** When set, clicking an image chooses it rather than selecting it for management. */
   onPick?: (item: MediaItem) => void;
 }
@@ -21,7 +21,7 @@ function MediaGrid({ site, onPick }: GridProps) {
   const [error, setError] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
-  const load = useCallback(() => api.listMedia(site.id).then(setItems), [site.id]);
+  const load = useCallback(() => api.listMedia().then(setItems), []);
 
   useEffect(() => {
     load().catch((e) => setError(errorMessage(e, "Could not load media")));
@@ -32,7 +32,7 @@ function MediaGrid({ site, onPick }: GridProps) {
     setBusy(true);
     setError(null);
     try {
-      for (const file of Array.from(files)) await api.uploadImage(site.id, file);
+      for (const file of Array.from(files)) await api.uploadImage(file);
       await load();
     } catch (err) {
       setError(errorMessage(err, "Upload failed"));
@@ -45,7 +45,7 @@ function MediaGrid({ site, onPick }: GridProps) {
   async function remove(item: MediaItem) {
     if (!confirm(`Permanently delete this image? Pages using it will show a broken image.`)) return;
     try {
-      await api.deleteMedia(site.id, item.file);
+      await api.deleteMedia(item.file);
       setSelected(null);
       await load();
     } catch (err) {
@@ -97,7 +97,7 @@ function MediaGrid({ site, onPick }: GridProps) {
   );
 }
 
-export function MediaLibrary({ site }: { site: SiteWithBase }) {
+export function MediaLibrary({ site }: { site: Site }) {
   return (
     <>
       <h1>Media library</h1>
@@ -106,7 +106,7 @@ export function MediaLibrary({ site }: { site: SiteWithBase }) {
   );
 }
 
-export function MediaPicker({ site, onPick, onClose }: { site: SiteWithBase; onPick: (item: MediaItem) => void; onClose: () => void }) {
+export function MediaPicker({ site, onPick, onClose }: { site: Site; onPick: (item: MediaItem) => void; onClose: () => void }) {
   return (
     <div className="modal" role="dialog" aria-modal="true" aria-label="Choose an image" onClick={onClose}>
       <div className="modalbody" onClick={(e) => e.stopPropagation()}>

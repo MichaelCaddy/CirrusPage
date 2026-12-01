@@ -8,7 +8,7 @@ import {
   type FontId, type FontSetting, type SiteStyle, type TextRole,
 } from "../../shared/style";
 import { TEMPLATES, type SiteTemplate } from "../../shared/templates";
-import type { Page, SiteWithBase } from "../../shared/types";
+import type { Page, Site } from "../../shared/types";
 import { api, errorMessage } from "../api";
 import { ImageChooser } from "../blocks/BlockCanvas";
 import { homePreview, templatePreview } from "../preview";
@@ -28,13 +28,13 @@ interface Draft {
   style: SiteStyle;
 }
 
-const fromSite = (site: SiteWithBase): Draft => ({
+const fromSite = (site: Site): Draft => ({
   accentColor: site.accentColor,
   design: resolveDesign(site.design),
   style: resolveStyle(site.style),
 });
 
-export function Design({ site, onSaved }: { site: SiteWithBase; onSaved: (s: SiteWithBase) => void }) {
+export function Design({ site, onSaved }: { site: Site; onSaved: (s: Site) => void }) {
   const [saved, setSaved] = useState(() => fromSite(site));
   const [draft, setDraft] = useState(saved);
   const [tab, setTab] = useState<Tab>("templates");
@@ -50,11 +50,11 @@ export function Design({ site, onSaved }: { site: SiteWithBase; onSaved: (s: Sit
   }, [dirty]);
 
   useEffect(() => {
-    api.listPages(site.id).then(setPages, (err) => setMessage({ text: errorMessage(err, "Could not load your pages"), error: true }));
-  }, [site.id]);
+    api.listPages().then(setPages, (err) => setMessage({ text: errorMessage(err, "Could not load your pages"), error: true }));
+  }, []);
 
   const preview = useMemo(
-    () => homePreview({ ...site, ...draft }, pages, site.publicBase),
+    () => homePreview({ ...site, ...draft }, pages, ""),
     [site, draft, pages]
   );
 
@@ -69,7 +69,7 @@ export function Design({ site, onSaved }: { site: SiteWithBase; onSaved: (s: Sit
     setBusy(true);
     setMessage(null);
     try {
-      const updated = await api.updateSite(site.id, draft);
+      const updated = await api.updateSite(draft);
       onSaved(updated);
       setSaved(draft);
       setMessage({ text: "Design saved. All pages have been republished." });
@@ -235,7 +235,7 @@ function LayoutOptions({ design, onChange }: { design: DesignSettings; onChange:
 }
 
 function ColourOptions({ site, accent, design, onAccent, onChange }: {
-  site: SiteWithBase;
+  site: Site;
   accent: string;
   design: DesignSettings;
   onAccent: (c: string) => void;

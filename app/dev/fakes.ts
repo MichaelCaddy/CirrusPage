@@ -7,7 +7,6 @@ import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 process.env.AWS_REGION ??= "ap-southeast-2";
 process.env.SITE_BUCKET ??= "fake-bucket";
 process.env.JWT_SECRET_PARAM ??= "/fake/jwt-secret";
-process.env.CDN_URL ??= `http://localhost:${process.env.PORT ?? 5174}`;
 
 export interface FakeObject {
   body: Buffer;
@@ -33,9 +32,15 @@ const clone = <T>(v: T): T => structuredClone(v);
   switch (cmd.constructor.name) {
     case "GetCommand":
       return { Item: clone(t.get(keyOf(input.TableName, input.Key))) };
-    case "PutCommand":
-      t.set(keyOf(input.TableName, input.Item), clone(input.Item));
+    case "PutCommand": {
+      const key = keyOf(input.TableName, input.Item);
+      // Supports the "attribute_not_exists(...)" condition the server uses to create records once.
+      if (/attribute_not_exists/.test(input.ConditionExpression ?? "") && t.has(key)) {
+        throw Object.assign(new Error("The conditional request failed"), { name: "ConditionalCheckFailedException" });
+      }
+      t.set(key, clone(input.Item));
       return {};
+    }
     case "UpdateCommand": {
       // Supports the "ADD <attr> :v SET <attr> = :v, ..." subset that the server uses.
       const key = keyOf(input.TableName, input.Key);
@@ -80,7 +85,7 @@ const clone = <T>(v: T): T => structuredClone(v);
     case "ListObjectsV2Command":
       return {
         Contents: [...objects.entries()]
-          .filter(([k]) => k.startsWith(input.Prefix))
+          .filter(([k]) => k.startsWith(input.Prefix ?? ""))
           .map(([Key, o]) => ({ Key, Size: o.body.length, LastModified: o.lastModified })),
       };
     case "DeleteObjectCommand":
@@ -102,4 +107,10 @@ export function addUser(email: string, passwordHash: string) {
 export function resetFakes() {
   objects.clear();
   tables.clear();
+}
+
+/** Removes the website and its files but keeps the users. */
+export function resetContent() {
+  objects.clear();
+  for (const [name, t] of tables) if (!name.includes("Users")) t.clear();
 }

@@ -1,8 +1,10 @@
+import { timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 as Result } from "aws-lambda";
 import { handleApi } from "./api";
+import { env } from "./aws";
 import type { Presign } from "./media";
 import { HttpError } from "./validate";
 
@@ -74,12 +76,30 @@ function asset(path: string): Result {
   };
 }
 
+// ---------- CloudFront ----------
+// CloudFront adds a secret header to every request it sends to API Gateway, and its viewer-request
+// function puts the visitor's IP in another (template.yaml). When a secret is configured,
+// requests without it are refused, so the admin can only be reached through CloudFront and the
+// IP header can be trusted. Without this, every sign-in would appear to come from a CloudFront
+// server, and people sharing one would also share the per-IP sign-in limit.
+const ORIGIN_HEADER = "x-origin-verify";
+const VIEWER_IP_HEADER = "x-viewer-ip";
+
+const fromCloudFront = (event: APIGatewayProxyEventV2) => {
+  const given = Buffer.from(event.headers?.[ORIGIN_HEADER] ?? "");
+  const expected = Buffer.from(env.originSecret);
+  return given.length === expected.length && timingSafeEqual(given, expected);
+};
+
 // ---------- entry point ----------
 export const createHandler =
   (presign: Presign) =>
   async (event: APIGatewayProxyEventV2): Promise<Result> => {
     const path = event.rawPath;
     const method = event.requestContext.http.method;
+    const behindCloudFront = Boolean(env.originSecret);
+
+    if (behindCloudFront && !fromCloudFront(event)) return json(403, { error: "Forbidden" });
 
     if (path.startsWith(ASSET_PREFIX)) return asset(path);
 
@@ -99,7 +119,9 @@ export const createHandler =
             method,
             parts: path.slice(API_PREFIX.length).split("/").filter(Boolean).map(decodeURIComponent),
             authorization: event.headers.authorization ?? "",
-            sourceIp: event.requestContext.http.sourceIp,
+            sourceIp: behindCloudFront
+              ? event.headers?.[VIEWER_IP_HEADER]
+              : event.requestContext.http.sourceIp,
             body: body ?? {},
           },
           presign

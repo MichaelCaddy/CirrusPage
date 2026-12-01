@@ -1,9 +1,9 @@
 import { FormEvent, useEffect, useState } from "react";
-import { MAX_MENU_ITEMS, type MenuItem, type MenuLink, type Page, type SiteWithBase } from "../../shared/types";
+import { MAX_MENU_ITEMS, type MenuItem, type MenuLink, type Page, type Site } from "../../shared/types";
 import { autoNav } from "../../shared/render";
 import { api, errorMessage } from "../api";
 
-export function Settings({ site, onSaved }: { site: SiteWithBase; onSaved: (s: SiteWithBase) => void }) {
+export function Settings({ site, onSaved }: { site: Site; onSaved: (s: Site) => void }) {
   const [form, setForm] = useState({
     name: site.name,
     tagline: site.tagline,
@@ -20,18 +20,18 @@ export function Settings({ site, onSaved }: { site: SiteWithBase; onSaved: (s: S
   });
 
   useEffect(() => {
-    api.listPages(site.id).then(
+    api.listPages().then(
       (all) => setPages(all.filter((p) => p.status !== "trash")),
       (err) => setMessage({ text: errorMessage(err, "Could not load your pages"), error: true })
     );
-  }, [site.id]);
+  }, []);
 
   async function save(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
     setMessage(null);
     try {
-      onSaved(await api.updateSite(site.id, { ...form, menu }));
+      onSaved(await api.updateSite({ ...form, menu }));
       setMessage({ text: "Settings saved. All pages have been republished." });
     } catch (err) {
       setMessage({ text: errorMessage(err, "Save failed"), error: true });

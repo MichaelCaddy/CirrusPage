@@ -1,9 +1,9 @@
 import { FormEvent, useEffect, useState } from "react";
-import type { Page, SiteWithBase } from "../../shared/types";
+import type { Page, Site } from "../../shared/types";
 import { api, errorMessage } from "../api";
 import { navigate } from "../router";
 
-export function Dashboard({ site }: { site: SiteWithBase }) {
+export function Dashboard({ site }: { site: Site }) {
   const [pages, setPages] = useState<Page[] | null>(null);
   const [title, setTitle] = useState("");
   const [text, setText] = useState("");
@@ -11,15 +11,15 @@ export function Dashboard({ site }: { site: SiteWithBase }) {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    api.listPages(site.id).then(setPages, (e) => setError(errorMessage(e, "Could not load pages")));
-  }, [site.id]);
+    api.listPages().then(setPages, (e) => setError(errorMessage(e, "Could not load pages")));
+  }, []);
 
   async function quickDraft(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);
     try {
-      const page = await api.createPage(site.id, {
+      const page = await api.createPage({
         title,
         blocks: text.trim() ? [{ id: crypto.randomUUID(), type: "paragraph", text }] : [],
       });

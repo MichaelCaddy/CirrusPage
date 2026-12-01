@@ -1,12 +1,30 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
-Description: LambdaHost - admin API plus static site hosting
+Description: LambdaHost - one website, its admin API and static hosting
 
 Parameters:
   JwtSecretParam:
     Type: String
     Default: /lambdahost/jwt-secret
     Description: SSM SecureString holding the JWT signing key (create it before deploying)
+  DomainName:
+    Type: String
+    Default: ""
+    Description: Optional custom hostname for the site and its admin, e.g. mysite.mydomain.com
+  CertificateArn:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^arn:aws[\\w-]*:acm:us-east-1:\\d{12}:certificate/[\\w-]+$"
+    ConstraintDescription: must be an ACM certificate in us-east-1, the only region CloudFront uses
+    Description: ACM certificate (in us-east-1) covering DomainName. Required when DomainName is set.
+  HostedZoneId:
+    Type: String
+    Default: ""
+    Description: Optional Route 53 hosted zone for DomainName. When set, the DNS records are created for you.
+
+Conditions:
+  HasDomain: !Not [!Equals [!Ref DomainName, ""]]
+  CreateDnsRecords: !And [!Condition HasDomain, !Not [!Equals [!Ref HostedZoneId, ""]]]
 
 Globals:
   Function:
@@ -32,7 +50,7 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
 
-  # Working copies of sites and pages (only touched while editing)
+  # Working copy of the website and its pages (only touched while editing)
   ContentTable:
     Type: AWS::DynamoDB::Table
     Properties:
@@ -72,7 +90,7 @@ Resources:
               SSEAlgorithm: AES256
       # Image uploads post directly from the browser using a signed policy. The wildcard origin
       # grants no access by itself, because S3 still rejects any request without a valid policy.
-      # (Naming the admin URL here would create a circular dependency in this template.)
+      # (Naming the CloudFront address here would create a circular dependency in this template.)
       CorsConfiguration:
         CorsRules:
           - AllowedOrigins: ["*"]
@@ -104,7 +122,7 @@ Resources:
         SigningBehavior: always
         SigningProtocol: sigv4
 
-  # Maps /sites/<id>/ and /sites/<id>/about/ to their index.html files
+  # Maps / and /about/ to their index.html files
   IndexRewrite:
     Type: AWS::CloudFront::Function
     Properties:
@@ -121,9 +139,9 @@ Resources:
           return r;
         }
 
-  # Security headers for every published site. Pages are plain HTML with inline CSS and no
+  # Security headers for the published site. Pages are plain HTML with inline CSS and no
   # scripts, so the CSP forbids scripts outright: even if markup were ever injected into a page,
-  # it couldn't run code on the origin that all customer sites share. Keep in sync with
+  # it couldn't run code on the site's origin. Keep in sync with
   # PUBLISHED_SITE_HEADERS in app/dev/server.ts.
   SiteHeaders:
     Type: AWS::CloudFront::ResponseHeadersPolicy
@@ -142,26 +160,95 @@ Resources:
           ReferrerPolicy:
             ReferrerPolicy: strict-origin-when-cross-origin
             Override: true
-          # No includeSubdomains: once customers bring their own domains, it would force HTTPS
-          # on their other subdomains too.
+          # No includeSubdomains: with a custom domain, it would force HTTPS
+          # on that domain's other subdomains too.
           StrictTransportSecurity:
             AccessControlMaxAgeSec: 31536000
             IncludeSubdomains: false
             Override: true
 
+  # Passes the visitor's IP to the admin API, which uses it to limit failed sign-ins. Without it
+  # every request would appear to come from a CloudFront server. Overwrites any value the
+  # visitor sends; the API only trusts it on requests carrying the origin secret below.
+  AdminViewerIp:
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: !Sub "${AWS::StackName}-admin-viewer-ip"
+      AutoPublish: true
+      FunctionConfig:
+        Comment: Pass the visitor IP to the admin API
+        Runtime: cloudfront-js-2.0
+      FunctionCode: |
+        function handler(event) {
+          var r = event.request;
+          r.headers['x-viewer-ip'] = { value: event.viewer.ip };
+          return r;
+        }
+
+  # One domain serves both: /admin goes to API Gateway and everything else to the S3 bucket.
   Distribution:
     Type: AWS::CloudFront::Distribution
+    Metadata:
+      cfn-lint:
+        config:
+          # CertificateArn is blank without a custom domain, and is only used when one is set.
+          ignore_checks: [W1030]
     Properties:
       DistributionConfig:
         Enabled: true
         HttpVersion: http2and3
+        IPV6Enabled: true
         PriceClass: PriceClass_100
+        Aliases: !If [HasDomain, [!Ref DomainName], !Ref AWS::NoValue]
+        ViewerCertificate: !If
+          - HasDomain
+          - AcmCertificateArn: !Ref CertificateArn
+            SslSupportMethod: sni-only
+            MinimumProtocolVersion: TLSv1.2_2021
+          - !Ref AWS::NoValue
         Origins:
           - Id: site-bucket
             DomainName: !GetAtt SiteBucket.RegionalDomainName
             OriginAccessControlId: !GetAtt OriginAccess.Id
             S3OriginConfig:
               OriginAccessIdentity: ""
+          - Id: admin-api
+            DomainName: !Sub "${HttpApi}.execute-api.${AWS::Region}.amazonaws.com"
+            CustomOriginConfig:
+              OriginProtocolPolicy: https-only
+              OriginSSLProtocols: [TLSv1.2]
+            # Proves to the Lambda that a request came through CloudFront (see app/server/http.ts).
+            # CloudFront replaces any header of this name that a visitor sends.
+            OriginCustomHeaders:
+              - HeaderName: x-origin-verify
+                HeaderValue: !Select [2, !Split ["/", !Ref AWS::StackId]]
+        CacheBehaviors:
+          # The admin's scripts and styles have a content hash in their names, so they are
+          # cached and Lambda serves each version only once.
+          - PathPattern: /admin/assets/*
+            TargetOriginId: admin-api
+            ViewerProtocolPolicy: redirect-to-https
+            CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6 # Managed-CachingOptimized
+          # The admin app and its API: never cached, and every header except Host is passed on
+          # (API Gateway needs its own hostname in Host; Authorization carries the session).
+          - PathPattern: /admin
+            TargetOriginId: admin-api
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE]
+            CachePolicyId: 4135ea2d-6df8-44a3-9df4-664e6b78fa67 # Managed-CachingDisabled
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac # Managed-AllViewerExceptHostHeader
+            FunctionAssociations:
+              - EventType: viewer-request
+                FunctionARN: !GetAtt AdminViewerIp.FunctionARN
+          - PathPattern: /admin/*
+            TargetOriginId: admin-api
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE]
+            CachePolicyId: 4135ea2d-6df8-44a3-9df4-664e6b78fa67 # Managed-CachingDisabled
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac # Managed-AllViewerExceptHostHeader
+            FunctionAssociations:
+              - EventType: viewer-request
+                FunctionARN: !GetAtt AdminViewerIp.FunctionARN
         DefaultCacheBehavior:
           TargetOriginId: site-bucket
           ViewerProtocolPolicy: redirect-to-https
@@ -192,7 +279,9 @@ Resources:
           USERS_TABLE: !Ref UsersTable
           CONTENT_TABLE: !Ref ContentTable
           SITE_BUCKET: !Ref SiteBucket
-          CDN_URL: !Sub "https://${Distribution.DomainName}"
+          # Must match the x-origin-verify header CloudFront adds. Requests without it are refused,
+          # so the admin is only reachable through CloudFront, not the execute-api address.
+          ORIGIN_SECRET: !Select [2, !Split ["/", !Ref AWS::StackId]]
           JWT_SECRET_PARAM: !Ref JwtSecretParam
       Policies:
         - DynamoDBReadPolicy:
@@ -230,8 +319,29 @@ Resources:
             Path: /admin/{proxy+}
             Method: ANY
 
+  # Points the custom domain at CloudFront when its DNS is hosted in Route 53.
+  SiteDnsRecords:
+    Type: AWS::Route53::RecordSetGroup
+    Condition: CreateDnsRecords
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      RecordSets:
+        - Name: !Ref DomainName
+          Type: A
+          AliasTarget:
+            DNSName: !GetAtt Distribution.DomainName
+            HostedZoneId: Z2FDTNDATAQYW2 # the fixed hosted zone of every CloudFront distribution
+        - Name: !Ref DomainName
+          Type: AAAA
+          AliasTarget:
+            DNSName: !GetAtt Distribution.DomainName
+            HostedZoneId: Z2FDTNDATAQYW2
+
 Outputs:
+  SiteUrl:
+    Value: !If [HasDomain, !Sub "https://${DomainName}/", !Sub "https://${Distribution.DomainName}/"]
   AdminUrl:
-    Value: !Sub "https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com/admin"
-  SitesUrl:
-    Value: !Sub "https://${Distribution.DomainName}/sites/"
+    Value: !If [HasDomain, !Sub "https://${DomainName}/admin", !Sub "https://${Distribution.DomainName}/admin"]
+  CloudFrontDomain:
+    Description: Point your domain's CNAME record here when its DNS is not in Route 53
+    Value: !GetAtt Distribution.DomainName

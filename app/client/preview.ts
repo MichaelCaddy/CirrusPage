@@ -17,7 +17,6 @@ export function homePreview(site: SiteSettings, pages: Page[], base: string): st
 export function templatePreview(t: SiteTemplate, name: string): string {
   const pages: Page[] = templatePages(t, name).map((p, i) => ({
     id: String(i),
-    siteId: "preview",
     title: p.title,
     slug: p.slug,
     status: "published",

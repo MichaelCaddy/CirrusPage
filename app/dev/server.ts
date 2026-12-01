@@ -1,6 +1,6 @@
 // Local development server: runs the real Lambda handler and a rebuilding client against
 // in-memory fakes, so no AWS account is needed. Data is lost when the process stops.
-import { addUser, objects } from "./fakes";
+import { addUser, objects, resetContent } from "./fakes";
 import { createServer } from "node:http";
 import * as esbuild from "esbuild";
 import type { APIGatewayProxyEventV2 } from "aws-lambda";
@@ -9,7 +9,8 @@ import { hashPassword } from "../server/auth";
 import { createHandler } from "../server/http";
 
 const PORT = Number(process.env.PORT ?? 5174);
-const ORIGIN = process.env.CDN_URL!;
+// Like CloudFront, serves the published site at / and the admin at /admin from one origin.
+const ORIGIN = `http://localhost:${PORT}`;
 const EMAIL = "admin@example.com";
 const PASSWORD = "local-dev-password";
 
@@ -55,18 +56,27 @@ createServer(async (req, res) => {
     return;
   }
 
-  // Published output, resolved the way the CloudFront function does.
-  if (url.pathname.startsWith("/sites/")) {
-    const key = url.pathname.slice(1);
-    const object = objects.get(key.endsWith("/") ? `${key}index.html` : key);
+  // Lets the browser tests start each test from an empty website. Users are kept.
+  if (url.pathname === "/__dev/reset" && req.method === "POST") {
+    resetContent();
+    res.writeHead(204).end();
+    return;
+  }
+
+  // Everything outside /admin is the published site, resolved the way the CloudFront function does.
+  if (url.pathname !== "/admin" && !url.pathname.startsWith("/admin/")) {
+    let key = url.pathname.slice(1);
+    if (key === "" || key.endsWith("/")) key += "index.html";
+    else if (!key.includes(".")) key += "/index.html";
+    const object = objects.get(key);
+    // Until the website is set up there is nothing to show, so send people to the admin instead.
+    if (!object && url.pathname === "/") return void res.writeHead(302, { Location: "/admin" }).end();
     if (!object) return void res.writeHead(404).end("Not found");
     res
       .writeHead(200, { "Content-Type": object.contentType ?? "application/octet-stream", ...PUBLISHED_SITE_HEADERS })
       .end(object.body);
     return;
   }
-
-  if (url.pathname === "/") return void res.writeHead(302, { Location: "/admin" }).end();
 
   const result = await handler({
     rawPath: url.pathname,

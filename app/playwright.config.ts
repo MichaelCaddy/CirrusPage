@@ -14,8 +14,11 @@ export default defineConfig({
     trace: "retain-on-failure",
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
-  // The dev server keeps data in memory, so tests create their own uniquely named websites
-  // and can safely share a server that is already running.
+  // The dev server hosts a single website, and every test starts by wiping and setting it up
+  // again, so tests run one at a time. Running them against a dev server you already have open
+  // replaces whatever website you were working on there.
+  workers: 1,
+  fullyParallel: false,
   webServer: {
     command: "npm run dev",
     url: `${origin}/admin`,

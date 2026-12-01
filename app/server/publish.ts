@@ -5,13 +5,13 @@ import type { Page, Site } from "../shared/types";
 import { env, s3 } from "./aws";
 
 /**
- * Renders every published page to static HTML and writes it to S3 under sites/<siteId>/.
+ * Renders every published page to static HTML and writes it to the root of the S3 bucket.
  * Pages that were unpublished, trashed or deleted are removed; uploaded media is left alone.
  * Once this runs, the live site needs no database or compute at all.
  */
 export async function publishSite(site: Site, pages: Page[]): Promise<void> {
-  const prefix = `sites/${site.id}/`;
-  const base = `/sites/${site.id}`;
+  // Links are root-relative ("/about/"), so pages work on any domain that serves the bucket.
+  const base = "";
   const live = pages.filter((p) => p.status === "published");
   const nav = buildNav(live, site.menu);
   const sections = resolveDesign(site.design).layout === "onepage" ? onePageSections(live, nav) : undefined;
@@ -19,7 +19,7 @@ export async function publishSite(site: Site, pages: Page[]): Promise<void> {
   const written = new Set<string>();
   await Promise.all(
     live.map(async (page) => {
-      const key = `${prefix}${page.slug === "home" ? "" : `${page.slug}/`}index.html`;
+      const key = `${page.slug === "home" ? "" : `${page.slug}/`}index.html`;
       written.add(key);
       await s3.send(
         new PutObjectCommand({
@@ -38,7 +38,7 @@ export async function publishSite(site: Site, pages: Page[]): Promise<void> {
   let token: string | undefined;
   do {
     const res = await s3.send(
-      new ListObjectsV2Command({ Bucket: env.bucket, Prefix: prefix, ContinuationToken: token })
+      new ListObjectsV2Command({ Bucket: env.bucket, ContinuationToken: token })
     );
     for (const o of res.Contents ?? []) {
       if (o.Key && o.Key.endsWith("index.html") && !written.has(o.Key)) stale.push({ Key: o.Key });
