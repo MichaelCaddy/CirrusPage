@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { BulkAction, Page, Site } from "../shared/types";
 import { login, normalizeEmail, verifyToken } from "./auth";
-import { deleteMedia, IMAGE_TYPES, listMedia, mediaKey, Presign } from "./media";
+import { deleteMedia, listMedia, mediaKey, planUpload, Presign } from "./media";
 import { findTemplate, templatePages } from "../shared/templates";
 import { publishSite } from "./publish";
 import * as store from "./store";
@@ -233,12 +233,9 @@ async function handleMedia(req: ApiRequest, presign: Presign): Promise<ApiResult
   if (!file) {
     if (method === "GET") return ok(await listMedia());
     if (method === "POST") {
-      const contentType = str(body.contentType, 50);
-      const ext = IMAGE_TYPES[contentType];
-      if (!ext) throw new HttpError(400, "Only PNG, JPEG, WebP and GIF images are allowed");
-      const name = `${randomUUID()}.${ext}`;
-      const target = await presign(mediaKey(name), contentType);
-      return ok({ ...target, src: `media/${name}` });
+      const plan = planUpload(str(body.fileName, 200), str(body.contentType, 100));
+      const target = await presign(mediaKey(plan.file), plan.headers, plan.maxBytes);
+      return ok({ ...target, src: `media/${plan.file}` });
     }
   } else if (method === "DELETE") {
     if (!/^[\w-]+\.\w+$/.test(file)) throw new HttpError(400, "Invalid file name");

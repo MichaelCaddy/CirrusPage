@@ -1,19 +1,44 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { MediaItem, Site } from "../../shared/types";
+import type { MediaItem, MediaKind, Site } from "../../shared/types";
 import { api, errorMessage } from "../api";
 
-const ACCEPT = "image/png,image/jpeg,image/webp,image/gif";
+const IMAGE_ACCEPT = "image/png,image/jpeg,image/webp,image/gif";
+const isImage = (file: File) => IMAGE_ACCEPT.split(",").includes(file.type);
+
+const HINT: Record<MediaKind, string> = {
+  image: "PNG, JPEG, WebP or GIF, up to 10 MB.",
+  file:
+    "Images (PNG, JPEG, WebP or GIF) up to 10 MB, or any other file up to 100 MB. PDFs open in the browser; " +
+    "other files such as Word, Excel, zip or installers download when visitors click them.",
+};
+
+/** A file's name as uploaded, without the random suffix that keeps names apart. */
+export const displayName = (file: string) => file.replace(/-[0-9a-f]{8}(\.\w+)$/i, "$1");
+
+/** The file type shown on a tile, e.g. PDF, DOCX, ZIP. */
+const typeLabel = (file: string) => (/\.(\w+)$/.exec(file)?.[1] ?? "file").toUpperCase().slice(0, 5);
+
+function FileTile({ file }: { file: string }) {
+  return (
+    <span className="doctile">
+      <span className="docicon" aria-hidden="true">{typeLabel(file)}</span>
+      <span className="docname">{displayName(file)}</span>
+    </span>
+  );
+}
 
 const formatSize = (bytes: number) =>
   bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 
 interface GridProps {
   site: Site;
-  /** When set, clicking an image chooses it rather than selecting it for management. */
+  /** "image" shows and accepts only images. "file" (the default) shows and accepts anything. */
+  kind?: MediaKind;
+  /** When set, clicking a file chooses it rather than selecting it for management. */
   onPick?: (item: MediaItem) => void;
 }
 
-function MediaGrid({ site, onPick }: GridProps) {
+function MediaGrid({ site, kind, onPick }: GridProps) {
   const [items, setItems] = useState<MediaItem[] | null>(null);
   const [selected, setSelected] = useState<MediaItem | null>(null);
   const [busy, setBusy] = useState(false);
@@ -22,6 +47,7 @@ function MediaGrid({ site, onPick }: GridProps) {
   const fileInput = useRef<HTMLInputElement>(null);
 
   const load = useCallback(() => api.listMedia().then(setItems), []);
+  const shown = kind === "image" ? items?.filter((i) => i.kind === "image") : items;
 
   useEffect(() => {
     load().catch((e) => setError(errorMessage(e, "Could not load media")));
@@ -32,7 +58,10 @@ function MediaGrid({ site, onPick }: GridProps) {
     setBusy(true);
     setError(null);
     try {
-      for (const file of Array.from(files)) await api.uploadImage(file);
+      for (const file of Array.from(files)) {
+        if (kind === "image" && !isImage(file)) throw new Error(`${file.name} isn't an image. ${HINT.image}`);
+        await api.uploadMedia(file);
+      }
       await load();
     } catch (err) {
       setError(errorMessage(err, "Upload failed"));
@@ -43,13 +72,16 @@ function MediaGrid({ site, onPick }: GridProps) {
   }
 
   async function remove(item: MediaItem) {
-    if (!confirm(`Permanently delete this image? Pages using it will show a broken image.`)) return;
+    const what = item.kind === "image"
+      ? "image? Pages using it will show a broken image."
+      : "file? Links to it will stop working.";
+    if (!confirm(`Permanently delete this ${what}`)) return;
     try {
       await api.deleteMedia(item.file);
       setSelected(null);
       await load();
     } catch (err) {
-      setError(errorMessage(err, "Could not delete the image"));
+      setError(errorMessage(err, "Could not delete the file"));
     }
   }
 
@@ -62,33 +94,40 @@ function MediaGrid({ site, onPick }: GridProps) {
     >
       <div className="bulkbar">
         <button className="primary" disabled={busy} onClick={() => fileInput.current?.click()}>
-          {busy ? "Uploading…" : "Upload images"}
+          {busy ? "Uploading…" : kind === "image" ? "Upload images" : "Upload files"}
         </button>
-        <span className="muted">or drag files here. PNG, JPEG, WebP or GIF, up to 10 MB.</span>
-        <input ref={fileInput} type="file" hidden multiple accept={ACCEPT} onChange={(e) => upload(e.target.files)} />
+        <span className="muted">or drag files here. {HINT[kind ?? "file"]}</span>
+        <input ref={fileInput} type="file" hidden multiple accept={kind === "image" ? IMAGE_ACCEPT : undefined} onChange={(e) => upload(e.target.files)} />
       </div>
       {error && <p role="alert" className="notice error">{error}</p>}
       {items === null && <p className="muted">Loading…</p>}
-      {items?.length === 0 && <p className="muted">No images yet.</p>}
+      {shown?.length === 0 && <p className="muted">{kind === "image" ? "No images yet." : "No files yet."}</p>}
       <div className="mediagrid">
-        {items?.map((item) => (
+        {shown?.map((item) => (
           <button
             key={item.file}
+            type="button"
             className={`thumb ${selected?.file === item.file ? "selected" : ""}`}
             onClick={() => (onPick ? onPick(item) : setSelected(item))}
           >
-            <img src={item.url} alt={item.file} loading="lazy" />
+            {item.kind === "image" ? <img src={item.url} alt={item.file} loading="lazy" /> : <FileTile file={item.file} />}
           </button>
         ))}
       </div>
       {selected && !onPick && (
         <div className="panel mediadetail">
-          <img src={selected.url} alt="" />
+          {selected.kind === "image" ? <img src={selected.url} alt="" /> : <FileTile file={selected.file} />}
           <div className="stack">
             <small className="muted">
               {formatSize(selected.size)} · uploaded {new Date(selected.uploadedAt).toLocaleDateString()}
             </small>
-            <label>File URL<input readOnly value={selected.url} onFocus={(e) => e.target.select()} /></label>
+            <label>Link address<input readOnly value={selected.url} onFocus={(e) => e.target.select()} /></label>
+            {selected.kind === "file" && (
+              <small className="muted">
+                To link to it, use the file button on a text block's toolbar, choose "A file" for a button, or choose
+                it for a menu link. {/\.pdf$/i.test(selected.file) ? "It opens in the browser." : "Visitors download it."}
+              </small>
+            )}
             <div><button className="textlink danger" onClick={() => remove(selected)}>Delete permanently</button></div>
           </div>
         </div>
@@ -106,15 +145,21 @@ export function MediaLibrary({ site }: { site: Site }) {
   );
 }
 
-export function MediaPicker({ site, onPick, onClose }: { site: Site; onPick: (item: MediaItem) => void; onClose: () => void }) {
+export function MediaPicker({ site, kind = "image", onPick, onClose }: {
+  site: Site;
+  kind?: MediaKind;
+  onPick: (item: MediaItem) => void;
+  onClose: () => void;
+}) {
+  const title = kind === "file" ? "Choose a file" : "Choose an image";
   return (
-    <div className="modal" role="dialog" aria-modal="true" aria-label="Choose an image" onClick={onClose}>
+    <div className="modal" role="dialog" aria-modal="true" aria-label={title} onClick={onClose}>
       <div className="modalbody" onClick={(e) => e.stopPropagation()}>
         <div className="heading-row">
-          <h2>Choose an image</h2>
-          <button onClick={onClose}>Close</button>
+          <h2>{title}</h2>
+          <button type="button" onClick={onClose}>Close</button>
         </div>
-        <MediaGrid site={site} onPick={onPick} />
+        <MediaGrid site={site} kind={kind} onPick={onPick} />
       </div>
     </div>
   );

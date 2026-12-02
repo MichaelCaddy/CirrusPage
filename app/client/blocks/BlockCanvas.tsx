@@ -1,15 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { mediaUrl } from "../../shared/render";
+import { carouselInterval, mediaUrl } from "../../shared/render";
 import { FONT_SIZE, FONTS, fontParts, resolveStyle, type FontId, type FontSetting, type TextRole } from "../../shared/style";
-import { TABLE_LIMITS, type BackgroundTint, type Block, type BlockType, type Page, type Site, type TableCell } from "../../shared/types";
+import { CAROUSEL_LIMITS, TABLE_LIMITS, type BackgroundTint, type Block, type BlockType, type Page, type Site, type TableCell } from "../../shared/types";
 import { api, errorMessage } from "../api";
-import { MediaPicker } from "../views/MediaLibrary";
+import { displayName, MediaPicker } from "../views/MediaLibrary";
 
 const BLOCK_TYPES: { type: BlockType; label: string; icon: string }[] = [
   { type: "cover", label: "Cover banner", icon: "▀" },
   { type: "paragraph", label: "Paragraph", icon: "¶" },
   { type: "heading", label: "Heading", icon: "H" },
   { type: "image", label: "Image", icon: "▨" },
+  { type: "carousel", label: "Carousel", icon: "⇆" },
   { type: "list", label: "List", icon: "≡" },
   { type: "quote", label: "Quote", icon: "❝" },
   { type: "button", label: "Button", icon: "▭" },
@@ -18,6 +19,7 @@ const BLOCK_TYPES: { type: BlockType; label: string; icon: string }[] = [
 ];
 
 type TableBlock = Extract<Block, { type: "table" }>;
+type CarouselBlock = Extract<Block, { type: "carousel" }>;
 
 const emptyCell = (): TableCell => ({ src: "", alt: "", text: "" });
 const emptyRow = (columns: number) => Array.from({ length: columns }, emptyCell);
@@ -30,6 +32,7 @@ function newBlock(type: BlockType): Block {
     case "heading": return { id, type, text: "", level: 2 };
     case "paragraph": return { id, type, text: "" };
     case "image": return { id, type, src: "", alt: "" };
+    case "carousel": return { id, type, slides: [], interval: CAROUSEL_LIMITS.defaultInterval };
     case "button": return { id, type, label: "", url: "" };
     case "list": return { id, type, ordered: false, items: [""] };
     case "quote": return { id, type, text: "", cite: "" };
@@ -155,6 +158,46 @@ function applyFormat(el: HTMLTextAreaElement, before: string, after: string, pla
   });
 }
 
+/**
+ * Bold, italic, link and file-link buttons for a text box. They write the inline markers
+ * ** * and [label](url) that the renderer turns into formatting and links.
+ */
+export function FormatButtons({ site, textRef, onText }: {
+  site: Site;
+  textRef: React.MutableRefObject<HTMLTextAreaElement | null>;
+  onText: (text: string) => void;
+}) {
+  const [pickingDocument, setPickingDocument] = useState(false);
+  const format = (before: string, after: string, placeholder: string) => {
+    if (textRef.current) applyFormat(textRef.current, before, after, placeholder, onText);
+  };
+  const addLink = () => {
+    const url = prompt("Link address (https://…, mailto:… or tel:…)");
+    if (url) format("[", `](${url.trim()})`, "link text");
+  };
+  // onMouseDown keeps the text selection that the button is about to format.
+  const keepSelection = (e: React.MouseEvent) => e.preventDefault();
+  return (
+    <>
+      <button type="button" title="Bold" aria-label="Bold" onMouseDown={keepSelection} onClick={() => format("**", "**", "bold text")}><b>B</b></button>
+      <button type="button" title="Italic" aria-label="Italic" onMouseDown={keepSelection} onClick={() => format("*", "*", "italic text")}><i>I</i></button>
+      <button type="button" title="Link" aria-label="Link" onMouseDown={keepSelection} onClick={addLink}>🔗</button>
+      <button type="button" title="Link to a file" aria-label="Link to a file" onMouseDown={keepSelection} onClick={() => setPickingDocument(true)}>📄</button>
+      {pickingDocument && (
+        <MediaPicker
+          site={site}
+          kind="file"
+          onClose={() => setPickingDocument(false)}
+          onPick={(item) => {
+            setPickingDocument(false);
+            format("[", `](${item.url})`, displayName(item.file).replace(/\.\w+$/, "").replace(/-/g, " "));
+          }}
+        />
+      )}
+    </>
+  );
+}
+
 function BlockItem({ site, block, selected, canMoveUp, canMoveDown, onSelect, onChange, onMove, onDuplicate, onRemove }: ItemProps) {
   const textRef = useRef<HTMLTextAreaElement | null>(null);
   const activeItem = useRef(0); // the list item the toolbar's formatting applies to
@@ -170,15 +213,6 @@ function BlockItem({ site, block, selected, canMoveUp, canMoveDown, onSelect, on
       const c = activeItem.current % block.columns;
       onChange(setCell(block, r, c, { text }));
     }
-  };
-
-  const format = (before: string, after: string, placeholder: string) => {
-    if (textRef.current) applyFormat(textRef.current, before, after, placeholder, setText);
-  };
-
-  const addLink = () => {
-    const url = prompt("Link address (https://…)");
-    if (url) format("[", `](${url.trim()})`, "link text");
   };
 
   const hasFormatting = ["paragraph", "list", "quote", "table"].includes(block.type);
@@ -204,10 +238,7 @@ function BlockItem({ site, block, selected, canMoveUp, canMoveDown, onSelect, on
           {hasFormatting && (
             <>
               <span className="sep" />
-              {/* onMouseDown keeps the text selection that the button is about to format. */}
-              <button type="button" title="Bold" aria-label="Bold" onMouseDown={(e) => e.preventDefault()} onClick={() => format("**", "**", "bold text")}><b>B</b></button>
-              <button type="button" title="Italic" aria-label="Italic" onMouseDown={(e) => e.preventDefault()} onClick={() => format("*", "*", "italic text")}><i>I</i></button>
-              <button type="button" title="Link" aria-label="Link" onMouseDown={(e) => e.preventDefault()} onClick={addLink}>🔗</button>
+              <FormatButtons site={site} textRef={textRef} onText={setText} />
             </>
           )}
           <span className="sep" />
@@ -334,6 +365,8 @@ function BlockBody({ site, block, textRef, activeItem, onChange, setText }: {
       );
     case "table":
       return <TableBody site={site} block={block} textRef={textRef} activeItem={activeItem} onChange={onChange} />;
+    case "carousel":
+      return <CarouselBody site={site} block={block} onChange={onChange} />;
     case "cover":
       return <CoverBody site={site} block={block} onChange={onChange} />;
     case "divider":
@@ -423,6 +456,107 @@ export function ImageChooser({ site, src, alt, hint, compact, onSrc }: {
         />
       )}
     </>
+  );
+}
+
+/**
+ * The carousel's pictures in order, each with its description and buttons to reorder or remove
+ * it. Several images can be uploaded at once.
+ */
+function CarouselBody({ site, block, onChange }: { site: Site; block: CarouselBlock; onChange: (b: Block) => void }) {
+  const [picking, setPicking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  // Uploads finish after later edits, so they add to the latest block rather than the one they started with.
+  const latest = useRef(block);
+  latest.current = block;
+
+  const { slides } = block;
+  const room = CAROUSEL_LIMITS.maxSlides - slides.length;
+  const setSlides = (next: CarouselBlock["slides"]) => {
+    latest.current = { ...latest.current, slides: next };
+    onChange(latest.current);
+  };
+
+  const move = (i: number, dir: -1 | 1) => {
+    const next = [...slides];
+    [next[i], next[i + dir]] = [next[i + dir], next[i]];
+    setSlides(next);
+  };
+
+  async function upload(files: File[]) {
+    if (!files.length) return;
+    setBusy(true);
+    setError(null);
+    const skipped = files.length - room;
+    try {
+      for (const file of files.slice(0, Math.max(room, 0))) {
+        const src = await api.uploadImage(file);
+        setSlides([...latest.current.slides, { src, alt: "" }]);
+      }
+      if (skipped > 0) setError(`A carousel can hold ${CAROUSEL_LIMITS.maxSlides} images, so ${skipped} weren't added.`);
+    } catch (err) {
+      setError(errorMessage(err, "Upload failed"));
+    } finally {
+      setBusy(false);
+      if (fileInput.current) fileInput.current.value = "";
+    }
+  }
+
+  return (
+    <div className="canvascarousel">
+      {slides.length === 0 ? (
+        <div className="imageplaceholder">
+          <strong>Carousel</strong>
+          <span className="muted">Add two or more images. They slide past one after another on the published page.</span>
+        </div>
+      ) : (
+        <ol className="carouselslides">
+          {slides.map((slide, i) => (
+            <li key={`${i}-${slide.src}`} className="carouselslide">
+              <img className="canvasimage" src={mediaUrl(slide.src, "")} alt={slide.alt} />
+              <input
+                className="canvasalt"
+                aria-label={`Slide ${i + 1} image description`}
+                placeholder="Describe the image"
+                maxLength={300}
+                value={slide.alt}
+                onChange={(e) => setSlides(slides.map((s, j) => (j === i ? { ...s, alt: e.target.value } : s)))}
+              />
+              <div className="slideactions">
+                <button type="button" title="Move earlier" aria-label={`Move slide ${i + 1} earlier`} disabled={i === 0} onClick={() => move(i, -1)}>←</button>
+                <button type="button" title="Move later" aria-label={`Move slide ${i + 1} later`} disabled={i === slides.length - 1} onClick={() => move(i, 1)}>→</button>
+                <button type="button" title="Remove" aria-label={`Remove slide ${i + 1}`} onClick={() => setSlides(slides.filter((_, j) => j !== i))}>✕</button>
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
+      <div className="imageactions">
+        <button type="button" disabled={busy || room <= 0} onClick={() => fileInput.current?.click()}>
+          {busy ? "Uploading…" : "Upload images"}
+        </button>
+        <button type="button" disabled={room <= 0} onClick={() => setPicking(true)}>Media library</button>
+        <span className="muted">{slides.length} of {CAROUSEL_LIMITS.maxSlides}</span>
+        <input
+          ref={fileInput}
+          type="file"
+          hidden
+          multiple
+          accept="image/png,image/jpeg,image/webp,image/gif"
+          onChange={(e) => upload([...(e.target.files ?? [])])}
+        />
+      </div>
+      {error && <p role="alert" className="text-error">{error}</p>}
+      {picking && (
+        <MediaPicker
+          site={site}
+          onClose={() => setPicking(false)}
+          onPick={(item) => { setSlides([...slides, { src: item.src, alt: "" }]); setPicking(false); }}
+        />
+      )}
+    </div>
   );
 }
 
@@ -596,31 +730,99 @@ function BlockBackgroundSettings({ site, block, onChange }: {
   );
 }
 
-/** Chooses where a button goes: one of the site's pages (stored as "page:<slug>"), or any address. */
-function LinkPicker({ value, pages, onChange }: { value: string; pages: Page[]; onChange: (url: string) => void }) {
+const isFileLink = (url: string) => /^\/media\/[\w-]+\.\w+$/.test(url);
+
+/**
+ * Chooses where a button goes: one of the site's pages (stored as "page:<slug>"), an uploaded
+ * file (stored as its "/media/<file>" address), or any other address.
+ */
+function LinkPicker({ site, value, pages, onChange }: { site: Site; value: string; pages: Page[]; onChange: (url: string) => void }) {
   const live = pages.filter((p) => p.status !== "trash");
-  const isPage = value.startsWith("page:") || (!value && live.length > 0);
-  const [custom, setCustom] = useState(!isPage);
+  const initial = isFileLink(value) ? "file" : value.startsWith("page:") || (!value && live.length > 0) ? "page" : "custom";
+  const [mode, setMode] = useState<"page" | "file" | "custom">(initial);
+  const [picking, setPicking] = useState(false);
   return (
     <>
       <label>
         Links to
         <select
-          value={custom ? "" : value}
-          onChange={(e) => { setCustom(!e.target.value); onChange(e.target.value); }}
+          value={mode === "page" ? value : `#${mode}`}
+          onChange={(e) => {
+            const v = e.target.value;
+            if (v === "#file") { setMode("file"); setPicking(true); }
+            else if (v === "#custom") { setMode("custom"); onChange(""); }
+            else { setMode("page"); onChange(v); }
+          }}
         >
-          {!value && !custom && <option value="">Choose a page…</option>}
+          {mode === "page" && !value && <option value="">Choose a page…</option>}
           {live.map((p) => <option key={p.id} value={`page:${p.slug}`}>{p.title}{p.status === "draft" ? " (draft)" : ""}</option>)}
-          <option value="">Phone, email or other address…</option>
+          <option value="#file">A file (PDF, Word, zip…)…</option>
+          <option value="#custom">Phone, email or other address…</option>
         </select>
       </label>
-      {custom && (
+      {mode === "file" && (
+        <div className="docchoice">
+          {isFileLink(value)
+            ? <span>{displayName(value.slice("/media/".length))}</span>
+            : <span className="muted">No file chosen yet.</span>}
+          <button type="button" onClick={() => setPicking(true)}>{isFileLink(value) ? "Change file" : "Choose file"}</button>
+        </div>
+      )}
+      {mode === "custom" && (
         <label>
           Address
           <input value={value} maxLength={500} onChange={(e) => onChange(e.target.value)} placeholder="https://… or tel:… or mailto:…" />
           <small className="muted">For tap-to-call use tel: then the number, e.g. tel:0400000000.</small>
         </label>
       )}
+      {picking && (
+        <MediaPicker
+          site={site}
+          kind="file"
+          onClose={() => setPicking(false)}
+          onPick={(item) => { onChange(item.url); setPicking(false); }}
+        />
+      )}
+    </>
+  );
+}
+
+/** The time each slide stays up. Typing is kept as is and only tidied to the limits on leaving the field. */
+function CarouselSettings({ block, onChange }: { block: CarouselBlock; onChange: (b: Block) => void }) {
+  const [draft, setDraft] = useState(String(block.interval));
+  useEffect(() => setDraft(String(block.interval)), [block.interval]);
+  const commit = () => {
+    const interval = carouselInterval(draft);
+    setDraft(String(interval));
+    if (interval !== block.interval) onChange({ ...block, interval });
+  };
+  return (
+    <>
+      <label>
+        Seconds per slide
+        <input
+          type="number"
+          min={CAROUSEL_LIMITS.minInterval}
+          max={CAROUSEL_LIMITS.maxInterval}
+          step={0.5}
+          value={draft}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            const n = Number(e.target.value);
+            if (e.target.value !== "" && n >= CAROUSEL_LIMITS.minInterval && n <= CAROUSEL_LIMITS.maxInterval) {
+              onChange({ ...block, interval: carouselInterval(n) });
+            }
+          }}
+          onBlur={commit}
+        />
+        <small className="muted">
+          How long each image shows before sliding to the next, from {CAROUSEL_LIMITS.minInterval} to {CAROUSEL_LIMITS.maxInterval} seconds.
+        </small>
+      </label>
+      <small className="muted">
+        Images are cropped to a 16:9 frame. The carousel pauses while a visitor's pointer is over it, and stays on the
+        first image for visitors who have asked their device to reduce motion.
+      </small>
     </>
   );
 }
@@ -652,7 +854,8 @@ export function BlockSettings({ site, block, pages, onChange }: { site: Site; bl
           </label>
         </>
       )}
-      {block.type === "button" && <LinkPicker value={block.url} pages={pages} onChange={(url) => onChange({ ...block, url })} />}
+      {block.type === "carousel" && <CarouselSettings block={block} onChange={onChange} />}
+      {block.type === "button" && <LinkPicker site={site} value={block.url} pages={pages} onChange={(url) => onChange({ ...block, url })} />}
       {block.type === "cover" && (
         <>
           <div className="stack">
@@ -676,7 +879,7 @@ export function BlockSettings({ site, block, pages, onChange }: { site: Site; bl
             </select>
           </label>
           {block.buttonLabel
-            ? <LinkPicker value={block.buttonUrl} pages={pages} onChange={(buttonUrl) => onChange({ ...block, buttonUrl })} />
+            ? <LinkPicker site={site} value={block.buttonUrl} pages={pages} onChange={(buttonUrl) => onChange({ ...block, buttonUrl })} />
             : <small className="muted">Type button text on the banner to add a button.</small>}
         </>
       )}

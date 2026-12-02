@@ -13,6 +13,15 @@ export interface TableCell {
 /** Limits for table blocks, shared by the editor and the server. */
 export const TABLE_LIMITS = { maxColumns: 4, maxRows: 20 } as const;
 
+/** One picture in a carousel block. */
+export interface CarouselSlide {
+  src: string; // same format as an image block's src
+  alt: string;
+}
+
+/** Limits for carousel blocks, shared by the editor and the server. Intervals are in seconds. */
+export const CAROUSEL_LIMITS = { maxSlides: 12, minInterval: 1, maxInterval: 60, defaultInterval: 5 } as const;
+
 /**
  * Text blocks can carry their own font. When set it holds both the font and the size, so
  * later changes to the site's style leave that block exactly as the editor chose.
@@ -38,6 +47,8 @@ export type Block =
   | ({ id: string; type: "heading"; text: string; level: 2 | 3 } & Styled & Bg)
   | ({ id: string; type: "paragraph"; text: string } & Styled & Bg)
   | ({ id: string; type: "image"; src: string; alt: string } & Bg)
+  // Slides through its pictures one after another, pausing `interval` seconds on each.
+  | ({ id: string; type: "carousel"; slides: CarouselSlide[]; interval: number } & Bg)
   | ({ id: string; type: "button"; label: string; url: string } & Styled & Bg)
   | ({ id: string; type: "list"; ordered: boolean; items: string[] } & Styled & Bg)
   | ({ id: string; type: "quote"; text: string; cite: string } & Styled & Bg)
@@ -117,10 +128,22 @@ export interface Revision {
   savedAt: string;
 }
 
+/**
+ * Uploads are pictures, which pages show, or any other file (PDF, Word, zip, installer…), which
+ * pages link to.
+ */
+export type MediaKind = "image" | "file";
+
+export const mediaKind = (file: string): MediaKind => (/\.(png|jpe?g|webp|gif)$/i.test(file) ? "image" : "file");
+
+/** Largest upload of each kind, enforced by S3 itself through the upload policy. */
+export const MAX_UPLOAD_BYTES: Record<MediaKind, number> = { image: 10 * 1024 * 1024, file: 100 * 1024 * 1024 };
+
 export interface MediaItem {
   file: string;
+  kind: MediaKind;
   src: string; // value to store on an image block, "media/<file>"
-  url: string;
+  url: string; // address to link to, "/media/<file>"
   size: number;
   uploadedAt: string;
 }

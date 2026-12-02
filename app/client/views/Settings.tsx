@@ -1,7 +1,9 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { MAX_MENU_ITEMS, type MenuItem, type MenuLink, type Page, type Site } from "../../shared/types";
 import { autoNav } from "../../shared/render";
 import { api, errorMessage } from "../api";
+import { FormatButtons, GrowingText } from "../blocks/BlockCanvas";
+import { MediaPicker } from "./MediaLibrary";
 
 export function Settings({ site, onSaved }: { site: Site; onSaved: (s: Site) => void }) {
   const [form, setForm] = useState({
@@ -14,6 +16,7 @@ export function Settings({ site, onSaved }: { site: Site; onSaved: (s: Site) => 
   const [pages, setPages] = useState<Page[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
+  const footerRef = useRef<HTMLTextAreaElement | null>(null);
   const field = (k: keyof typeof form) => ({
     value: form[k],
     onChange: (e: { target: { value: string } }) => setForm({ ...form, [k]: e.target.value }),
@@ -48,10 +51,20 @@ export function Settings({ site, onSaved }: { site: Site; onSaved: (s: Site) => 
           <legend>Site details</legend>
           <label>Site title<input {...field("name")} maxLength={80} required /></label>
           <label>Tagline<input {...field("tagline")} maxLength={160} /><small className="muted">A few words shown beneath the site title.</small></label>
-          <label>Footer text<input {...field("footerText")} maxLength={200} /></label>
+          <div className="footertext">
+            <label htmlFor="footer-text">Footer</label>
+            <div className="formatbar" role="toolbar" aria-label="Footer formatting">
+              <FormatButtons site={site} textRef={footerRef} onText={(footerText) => setForm({ ...form, footerText })} />
+            </div>
+            <GrowingText id="footer-text" inputRef={footerRef} {...field("footerText")} maxLength={1000} />
+            <small className="muted">
+              Shown at the bottom of every page. Press Enter for a new line, or leave a blank line between paragraphs.
+              Select text and use the buttons for bold, italic, links (including email and phone) and files.
+            </small>
+          </div>
           <small className="muted">Colours, fonts and layout are on the <a href="#/design">Design</a> page.</small>
         </fieldset>
-        <MenuEditor menu={menu} pages={pages} onChange={setMenu} />
+        <MenuEditor site={site} menu={menu} pages={pages} onChange={setMenu} />
         {message && <p role="status" className={`notice ${message.error ? "error" : "success"}`}>{message.text}</p>}
         <div><button className="primary" disabled={busy}>{busy ? "Publishing…" : "Save changes"}</button></div>
       </form>
@@ -61,7 +74,8 @@ export function Settings({ site, onSaved }: { site: Site; onSaved: (s: Site) => 
 
 const newId = () => crypto.randomUUID();
 
-function MenuEditor({ menu, pages, onChange }: {
+function MenuEditor({ site, menu, pages, onChange }: {
+  site: Site;
   menu: MenuItem[] | null;
   pages: Page[];
   onChange: (menu: MenuItem[] | null) => void;
@@ -123,6 +137,7 @@ function MenuEditor({ menu, pages, onChange }: {
           return (
             <li key={item.id}>
               <MenuRow
+                site={site}
                 item={item}
                 pages={pages}
                 name={`Menu item ${i + 1}`}
@@ -144,6 +159,7 @@ function MenuEditor({ menu, pages, onChange }: {
                   {children.map((child, c) => (
                     <li key={child.id}>
                       <MenuRow
+                        site={site}
                         item={child}
                         pages={pages}
                         name={`Menu item ${i + 1} sub item ${c + 1}`}
@@ -181,7 +197,8 @@ function MenuEditor({ menu, pages, onChange }: {
 }
 
 /** The fields for one link. Sub items use it too, but are never given sub item controls. */
-function MenuRow({ item, pages, name, onChange, children }: {
+function MenuRow({ site, item, pages, name, onChange, children }: {
+  site: Site;
   item: MenuLink;
   pages: Page[];
   name: string;
@@ -190,6 +207,7 @@ function MenuRow({ item, pages, name, onChange, children }: {
 }) {
   const page = item.pageId ? pages.find((p) => p.id === item.pageId) : undefined;
   const update = (changes: Partial<MenuLink>) => onChange({ ...item, ...changes });
+  const [picking, setPicking] = useState(false);
   return (
     <div className="menuitem" role="group" aria-label={name}>
       <div className="menufields">
@@ -207,6 +225,17 @@ function MenuRow({ item, pages, name, onChange, children }: {
           <label>Web address
             <input value={item.url ?? ""} onChange={(e) => update({ url: e.target.value })} placeholder="https://" maxLength={500} required />
           </label>
+        )}
+        {!item.pageId && (
+          <button type="button" className="textlink" onClick={() => setPicking(true)}>Choose a file…</button>
+        )}
+        {picking && (
+          <MediaPicker
+            site={site}
+            kind="file"
+            onClose={() => setPicking(false)}
+            onPick={(doc) => { update({ url: doc.url }); setPicking(false); }}
+          />
         )}
         <label>Label
           <input

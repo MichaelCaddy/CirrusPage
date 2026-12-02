@@ -192,6 +192,87 @@ test("uploads an image and publishes it", async ({ page }) => {
   await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1); // really loaded
 });
 
+test("builds a carousel that slides between its images", async ({ page }) => {
+  await newSite(page);
+  await startPage(page, "Slideshow");
+  await addBlock(page, "Carousel");
+  await page.getByRole("group").locator('input[type="file"]').setInputFiles([
+    { name: "one.png", mimeType: "image/png", buffer: PNG },
+    { name: "two.png", mimeType: "image/png", buffer: PNG },
+  ]);
+  await expect(page.locator(".carouselslide img")).toHaveCount(2);
+  await page.getByLabel("Slide 1 image description").fill("First dot");
+  await page.getByLabel("Slide 2 image description").fill("Second dot");
+  await page.getByLabel("Seconds per slide").fill("2");
+
+  await page.getByRole("button", { name: "Publish" }).click();
+  await expect(page.getByRole("button", { name: "Update" })).toBeVisible();
+
+  const live = await openLivePage(page);
+  await expect(live.getByRole("img", { name: "First dot" })).toBeAttached();
+  await expect(live.getByRole("img", { name: "Second dot" })).toBeAttached();
+  const track = live.locator(".carousel .track");
+  await expect(track).toHaveCSS("animation-duration", "4s");
+  // It really moves: the track slides left to show the second image.
+  await expect.poll(() => track.evaluate((el) => new DOMMatrix(getComputedStyle(el).transform).m41), { timeout: 6000 }).toBeLessThan(0);
+});
+
+test("uploads files and links to them from a paragraph, a button and the footer", async ({ page }) => {
+  await newSite(page);
+  await page.getByRole("navigation").getByRole("link", { name: "Media" }).click();
+  await page.locator('input[type="file"]').setInputFiles([
+    { name: "Parent Handbook.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n%%EOF\n") },
+    { name: "Class Photos.zip", mimeType: "application/zip", buffer: Buffer.from("PK\x05\x06" + "\0".repeat(18)) },
+  ]);
+  await expect(page.getByRole("button", { name: "parent-handbook.pdf" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "class-photos.zip" })).toBeVisible();
+
+  await startPage(page, "Forms");
+  await addBlock(page, "Paragraph");
+  await page.getByRole("textbox", { name: "Paragraph" }).fill("Please read the ");
+  await page.getByRole("button", { name: "Link to a file" }).click();
+  await page.getByRole("dialog", { name: "Choose a file" }).getByRole("button", { name: "parent-handbook.pdf" }).click();
+  await expect(page.getByRole("textbox", { name: "Paragraph" })).toHaveValue(/^Please read the \[parent handbook\]\(\/media\/parent-handbook-[0-9a-f]{8}\.pdf\)$/);
+
+  await addBlock(page, "Button");
+  await page.getByLabel("Button label").fill("Photos");
+  await page.getByLabel("Links to").selectOption("A file (PDF, Word, zip…)…");
+  await page.getByRole("dialog", { name: "Choose a file" }).getByRole("button", { name: "class-photos.zip" }).click();
+  await expect(page.getByText("class-photos.zip")).toBeVisible();
+
+  await page.getByRole("button", { name: "Publish" }).click();
+  await expect(page.getByRole("button", { name: "Update" })).toBeVisible();
+
+  const live = await openLivePage(page);
+  const link = live.getByRole("link", { name: "parent handbook" });
+  const href = (await link.getAttribute("href"))!;
+  expect(href).toMatch(/^\/media\/parent-handbook-[0-9a-f]{8}\.pdf$/);
+  const pdf = await live.request.get(href);
+  expect(pdf.headers()["content-type"]).toBe("application/pdf");
+  expect(pdf.headers()["content-disposition"]).toBeUndefined(); // opens in the browser
+  // Other files always download, under their original name.
+  const zipHref = (await live.getByRole("link", { name: "Photos", exact: true }).getAttribute("href"))!;
+  expect(zipHref).toMatch(/^\/media\/class-photos-[0-9a-f]{8}\.zip$/);
+  const zip = await live.request.get(zipHref);
+  expect(zip.headers()["content-type"]).toBe("application/octet-stream");
+  expect(zip.headers()["content-disposition"]).toContain('attachment; filename="Class Photos.zip"');
+  await live.close();
+
+  await page.getByRole("link", { name: "←" }).click();
+  await page.getByRole("navigation").getByRole("link", { name: "Settings" }).click();
+  await page.getByLabel("Footer", { exact: true }).fill("**Stay connected**\nCall [the office](tel:0855504827) or read the ");
+  await page.getByRole("toolbar", { name: "Footer formatting" }).getByRole("button", { name: "Link to a file" }).click();
+  await page.getByRole("dialog", { name: "Choose a file" }).getByRole("button", { name: "parent-handbook.pdf" }).click();
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByRole("status")).toHaveText("Settings saved. All pages have been republished.");
+
+  await page.goto("/forms/");
+  const footer = page.locator("footer");
+  await expect(footer.locator("strong")).toHaveText("Stay connected");
+  await expect(footer.getByRole("link", { name: "the office" })).toHaveAttribute("href", "tel:0855504827");
+  await expect(footer.getByRole("link", { name: "parent handbook" })).toHaveAttribute("href", href);
+});
+
 test("lays out images and text side by side in a table", async ({ page }) => {
   await newSite(page);
   await startPage(page, "Services");

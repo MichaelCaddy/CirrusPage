@@ -116,6 +116,14 @@ tr:hover .rowactions, tr:focus-within .rowactions { opacity: 1; }
 .thumb { padding: 0; aspect-ratio: 1; overflow: hidden; }
 .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .thumb.selected { outline: 3px solid var(--brand); }
+.doctile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; width: 100%; height: 100%; padding: 10px; background: #fff; font: 12px system-ui, sans-serif; }
+.mediadetail .doctile { width: 160px; height: 120px; border: 1px solid var(--line); border-radius: 4px; }
+.docicon { padding: 8px 10px; border-radius: 4px; background: #c2410c; color: #fff; font-weight: 700; letter-spacing: .05em; }
+.docname { max-width: 100%; overflow-wrap: anywhere; text-align: center; line-height: 1.3; }
+.docchoice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.footertext { display: flex; flex-direction: column; gap: 6px; }
+.formatbar { display: flex; gap: 4px; }
+.formatbar button { min-width: 32px; padding: 3px 8px; }
 .mediadetail { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 16px; }
 .mediadetail img { max-width: 220px; max-height: 180px; border-radius: 4px; }
 .mediadetail .stack { flex: 1; min-width: 240px; }
@@ -216,6 +224,14 @@ tr:hover .rowactions, tr:focus-within .rowactions { opacity: 1; }
   input[type="search"] { width: 100% !important; }
   .insertmenu { grid-template-columns: repeat(2, 1fr); }
 }
+
+/* Carousel block */
+.carouselslides { list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin: 0; padding: 0; }
+.carouselslide { min-width: 0; padding: 8px; border: 1px dashed #d0d5de; border-radius: 4px; }
+.carouselslide .canvasimage { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; margin-bottom: 8px; }
+.slideactions { display: flex; gap: 4px; font: 12px system-ui, sans-serif; }
+.slideactions button { padding: 3px 8px; font-size: 12px; }
+.canvascarousel .imageactions { flex-wrap: wrap; align-items: center; }
 
 /* Settings */
 fieldset.panel { margin: 0; min-width: 0; }

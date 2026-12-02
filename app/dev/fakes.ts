@@ -11,6 +11,7 @@ process.env.JWT_SECRET_PARAM ??= "/fake/jwt-secret";
 export interface FakeObject {
   body: Buffer;
   contentType?: string;
+  contentDisposition?: string;
   lastModified: Date;
 }
 

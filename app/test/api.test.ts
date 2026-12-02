@@ -4,7 +4,12 @@ import type { Block, Page, Revision, Site } from "../shared/types";
 import { hashPassword } from "../server/auth";
 import { createHandler } from "../server/http";
 
-const handler = createHandler(async (key) => ({ url: "https://s3.test/", fields: { key } }));
+// Records each upload's size limit, which S3 enforces from the signed policy.
+const presigned: { key: string; headers: Record<string, string>; maxBytes: number }[] = [];
+const handler = createHandler(async (key, headers, maxBytes) => {
+  presigned.push({ key, headers, maxBytes });
+  return { url: "https://s3.test/", fields: { key } };
+});
 const PASSWORD = "correct-horse-battery";
 
 async function call(method: string, path: string, body?: unknown, token?: string) {
@@ -361,12 +366,77 @@ describe("content safety", () => {
 });
 
 describe("media", () => {
-  it("only signs uploads for allowed image types", async () => {
-    const path = "/media";
-    expect((await call("POST", path, { contentType: "image/svg+xml" }, token)).status).toBe(400);
-    const res = await call("POST", path, { contentType: "image/png" }, token);
-    expect(res.data.src).toMatch(/^media\/.+\.png$/);
+  it("stores images with their real type under a random name", async () => {
+    const res = await call("POST", "/media", { contentType: "image/png" }, token);
+    expect(res.data.src).toMatch(/^media\/[0-9a-f-]{36}\.png$/);
     expect(res.data.fields.key).toBe(res.data.src);
+    await call("POST", "/media", { contentType: "image/jpeg", fileName: "My Photo.JPEG" }, token);
+    expect(presigned.at(-1)).toMatchObject({ key: expect.stringMatching(/^media\/[0-9a-f-]{36}\.jpg$/), headers: { "Content-Type": "image/jpeg" }, maxBytes: 10 * 1024 * 1024 });
+    expect(presigned.at(-1)!.headers["Content-Disposition"]).toBeUndefined();
+  });
+
+  it("serves PDFs in the browser, keeping a readable name", async () => {
+    const res = await call("POST", "/media", { contentType: "application/pdf", fileName: "Term Planner (Term 4) 2026.PDF" }, token);
+    expect(res.data.src).toMatch(/^media\/term-planner-term-4-2026-[0-9a-f]{8}\.pdf$/);
+    expect(presigned.at(-1)).toMatchObject({ headers: { "Content-Type": "application/pdf" }, maxBytes: 100 * 1024 * 1024 });
+    expect(presigned.at(-1)!.headers["Content-Disposition"]).toBeUndefined();
+  });
+
+  it("accepts any other file, but always as a download", async () => {
+    const cases = [
+      ["Enrolment Form.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", /^media\/enrolment-form-[0-9a-f]{8}\.docx$/],
+      ["setup.exe", "application/x-msdownload", /^media\/setup-[0-9a-f]{8}\.exe$/],
+      ["photos.zip", "", /^media\/photos-[0-9a-f]{8}\.zip$/],
+      // Files that could run scripts if a browser displayed them are downloaded too.
+      ["page.html", "text/html", /^media\/page-[0-9a-f]{8}\.html$/],
+      ["logo.svg", "image/svg+xml", /^media\/logo-[0-9a-f]{8}\.svg$/],
+      // A browser-reported image type doesn't make a non-image file an image.
+      ["trick.html", "image/png", /^media\/trick-[0-9a-f]{8}\.html$/],
+      ["README", "", /^media\/readme-[0-9a-f]{8}\.bin$/],
+      ["../../«»", "application/pdf", /^media\/file-[0-9a-f]{8}\.bin$/],
+    ] as const;
+    for (const [fileName, contentType, src] of cases) {
+      const res = await call("POST", "/media", { contentType, fileName }, token);
+      expect(res.status).toBe(200);
+      expect(res.data.src).toMatch(src);
+      const { headers, maxBytes } = presigned.at(-1)!;
+      expect(headers["Content-Type"]).toBe("application/octet-stream");
+      expect(headers["Content-Disposition"]).toMatch(/^attachment; filename="/);
+      expect(maxBytes).toBe(100 * 1024 * 1024);
+    }
+  });
+
+  it("keeps the original name for downloads, safely quoted", async () => {
+    await call("POST", "/media", { fileName: 'Résumé "final".xlsx' }, token);
+    expect(presigned.at(-1)!.headers["Content-Disposition"]).toBe(
+      `attachment; filename="R_sum_ _final_.xlsx"; filename*=UTF-8''R%C3%A9sum%C3%A9%20%22final%22.xlsx`
+    );
+  });
+
+  it("lists files and images with their kind", async () => {
+    objects.set(`media/a.png`, { body: Buffer.from("x"), lastModified: new Date(1) });
+    objects.set(`media/forms-0a1b2c3d.pdf`, { body: Buffer.from("%PDF"), lastModified: new Date(2) });
+    const listed = (await call("GET", "/media", undefined, token)).data;
+    expect(listed.map((m: any) => [m.file, m.kind, m.url])).toEqual([
+      ["forms-0a1b2c3d.pdf", "file", "/media/forms-0a1b2c3d.pdf"],
+      ["a.png", "image", "/media/a.png"],
+    ]);
+  });
+
+  it("publishes links to files from text, buttons and the menu", async () => {
+    const page = await newPage({
+      title: "Forms",
+      status: "published",
+      blocks: [
+        { type: "paragraph", text: "Read the [Parent Handbook](/media/handbook-0a1b2c3d.pdf)." },
+        { type: "button", label: "Term planner", url: "/media/planner-0a1b2c3d.xlsx" },
+      ],
+    });
+    await call("PUT", "/site", { menu: [{ id: "m", label: "Handbook", url: "/media/handbook-0a1b2c3d.pdf" }, { id: "f", label: "", pageId: page.id }] }, token);
+    const out = live("forms")!;
+    expect(out).toContain('<a href="/media/handbook-0a1b2c3d.pdf">Parent Handbook</a>');
+    expect(out).toContain('<a class="btn" href="/media/planner-0a1b2c3d.xlsx">Term planner</a>');
+    expect(out).toContain('<a href="/media/handbook-0a1b2c3d.pdf">Handbook</a>');
   });
 
   it("lists and deletes only this site's uploads", async () => {
@@ -485,6 +555,65 @@ describe("table block", () => {
   });
 });
 
+describe("carousel block", () => {
+  it("publishes a sliding carousel timed by its interval", async () => {
+    const page = await newPage({
+      title: "Photos",
+      status: "published",
+      blocks: [{
+        id: "c",
+        type: "carousel",
+        interval: 4,
+        slides: [
+          { src: "media/a.png", alt: "First <b>one</b>" },
+          { src: "javascript:alert(1)", alt: "dropped" },
+          { src: "https://img.test/b.jpg", alt: "Second" },
+          { src: "media/c.png", alt: "Third" },
+        ],
+      }],
+    });
+    const block = page.blocks[0] as Extract<Block, { type: "carousel" }>;
+    expect(block.slides.map((s) => s.src)).toEqual(["media/a.png", "https://img.test/b.jpg", "media/c.png"]);
+
+    const out = live("photos")!;
+    expect(out).not.toContain("javascript:");
+    expect(out).toContain('alt="First &lt;b&gt;one&lt;/b&gt;"');
+    // Three slides at 4 seconds each, plus a hidden copy of the first so the loop wraps smoothly.
+    expect(out).toContain('<div class="track" style="animation-name:slide3-40;animation-duration:12s">');
+    expect(out.match(/<div class="slide"/g)).toHaveLength(4);
+    expect(out).toContain('<div class="slide" aria-hidden="true"><img src="/media/a.png" alt="">');
+    expect(out).toContain("@keyframes slide3-40{0%{transform:translateX(0%)}");
+    expect(out).toContain("100%{transform:translateX(-300%)}}");
+    expect(out).not.toMatch(/<script/i);
+  });
+
+  it("keeps the interval within limits and the slide count capped", async () => {
+    const slides = (n: number) => Array.from({ length: n }, (_, i) => ({ src: `media/p${i}.png`, alt: "" }));
+    const fast = await newPage({ title: "Fast", blocks: [{ type: "carousel", interval: 0.1, slides: slides(2) }] });
+    expect((fast.blocks[0] as any).interval).toBe(1);
+    const slow = await newPage({ title: "Slow", blocks: [{ type: "carousel", interval: 999, slides: slides(2) }] });
+    expect((slow.blocks[0] as any).interval).toBe(60);
+    const junk = await newPage({ title: "Junk", blocks: [{ type: "carousel", interval: "soon", slides: slides(2) }] });
+    expect((junk.blocks[0] as any).interval).toBe(5);
+    expect((await call("POST", pagePath(), { title: "Many", blocks: [{ type: "carousel", slides: slides(13) }] }, token)).status).toBe(400);
+  });
+
+  it("shows a single image without animating, and nothing when empty", async () => {
+    await newPage({
+      title: "One",
+      status: "published",
+      blocks: [
+        { type: "carousel", interval: 3, slides: [{ src: "media/a.png", alt: "Only" }] },
+        { type: "carousel", interval: 3, slides: [] },
+      ],
+    });
+    const out = live("one")!;
+    expect(out.match(/class="carousel"/g)).toHaveLength(1);
+    expect(out).toContain('<div class="track"><div class="slide"><img src="/media/a.png" alt="Only"></div></div>');
+    expect(out).not.toContain("@keyframes");
+  });
+});
+
 describe("site settings", () => {
   it("shows the accent colour on the home page as well as sub pages", async () => {
     await newPage({ title: "About", status: "published" });
@@ -493,6 +622,34 @@ describe("site settings", () => {
       expect(out).toMatch(/header\{[^}]*border-top:4px solid #ff0000/);
       expect(out).toMatch(/\.brand\{[^}]*color:#ff0000/);
     }
+  });
+});
+
+describe("footer", () => {
+  it("publishes lines, paragraphs, formatting and links", async () => {
+    const footerText = [
+      "**Stay Connected**",
+      "42 Banksia Lane, Lyrebird Hollow WA 6999",
+      "[Email us](mailto:office@school.test) · [08 5550 4827](tel:+61855504827)",
+      "",
+      "[Facebook](https://facebook.com/school) · [Policies](/media/policies-0a1b2c3d.pdf) · [Bad](javascript:alert(1)) <script>x</script>",
+    ].join("\n");
+    const res = await call("PUT", "/site", { footerText }, token);
+    expect(res.data.footerText).toBe(footerText);
+    const out = html("index.html")!;
+    const footer = out.slice(out.indexOf("<footer>"));
+    expect(footer).toContain("<p><strong>Stay Connected</strong><br>42 Banksia Lane, Lyrebird Hollow WA 6999<br>");
+    expect(footer).toContain('<a href="mailto:office@school.test">Email us</a>');
+    expect(footer).toContain('<a href="tel:+61855504827">08 5550 4827</a>');
+    expect(footer).toContain('<a href="/media/policies-0a1b2c3d.pdf">Policies</a>');
+    expect(footer).toContain('<a href="#">Bad</a>');
+    expect(footer).toContain("&lt;script&gt;");
+    expect(footer.match(/<p>/g)).toHaveLength(2);
+  });
+
+  it("keeps footers up to 1000 characters", async () => {
+    const res = await call("PUT", "/site", { footerText: "x".repeat(1200) }, token);
+    expect(res.data.footerText).toHaveLength(1000);
   });
 });
 

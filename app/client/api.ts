@@ -1,11 +1,10 @@
 import type { Design } from "../shared/design";
 import type { SiteStyle } from "../shared/style";
-import type { BulkAction, MediaItem, MenuItem, Page, Revision, Site, UserRole, UserSummary } from "../shared/types";
+import { MAX_UPLOAD_BYTES, mediaKind, type BulkAction, type MediaItem, type MenuItem, type Page, type Revision, type Site, type UserRole, type UserSummary } from "../shared/types";
 
 const BASE = "/admin/api";
 const TOKEN_KEY = "lambdahost_token";
 const EMAIL_KEY = "lambdahost_email";
-const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 
 // sessionStorage: signing out is automatic when the tab closes.
 export const session = {
@@ -85,19 +84,32 @@ export const api = {
   listMedia: () => request<MediaItem[]>("GET", "/media"),
   deleteMedia: (file: string) => request<unknown>("DELETE", `/media/${file}`),
 
-  /** Uploads straight to S3 and returns the value to store on an image block. */
+  /** Uploads a picture for an image, carousel or background, refusing other files. */
   async uploadImage(file: File): Promise<string> {
-    if (file.size > MAX_UPLOAD_BYTES) throw new Error("Images must be 10 MB or smaller");
+    if (mediaKind(file.name) !== "image" || !file.type.startsWith("image/")) {
+      throw new Error(`${file.name} isn't a PNG, JPEG, WebP or GIF image`);
+    }
+    return api.uploadMedia(file);
+  },
+
+  /**
+   * Uploads an image or any other file straight to S3 and returns its "media/<file>" value: an image block's
+   * src, or, with a leading slash, the address to link to.
+   */
+  async uploadMedia(file: File): Promise<string> {
+    const kind = mediaKind(file.name);
+    const limit = MAX_UPLOAD_BYTES[kind];
+    if (file.size > limit) throw new Error(`${file.name} is too large. ${kind === "image" ? "Images" : "Files"} can be up to ${limit / 1024 / 1024} MB.`);
     const { url, fields, src } = await request<{ url: string; fields: Record<string, string>; src: string }>(
       "POST",
       "/media",
-      { contentType: file.type }
+      { contentType: file.type, fileName: file.name }
     );
     const form = new FormData();
     for (const [k, v] of Object.entries(fields)) form.append(k, v);
     form.append("file", file); // S3 requires the file to be the last field
     const res = await fetch(url, { method: "POST", body: form });
-    if (!res.ok) throw new Error("Image upload failed");
+    if (!res.ok) throw new Error(`Uploading ${file.name} failed`);
     return src;
   },
 };

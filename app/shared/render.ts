@@ -1,6 +1,6 @@
 import { patternCss, patternSize, resolveDesign, rgba, WIDTHS, type Design } from "./design";
 import { fontCss, resolveStyle, type SiteStyle } from "./style";
-import type { Block, MenuItem, MenuLink, NavItem, NavLink, Page, SiteSettings, TableCell } from "./types";
+import { CAROUSEL_LIMITS, type Block, type CarouselSlide, type MenuItem, type MenuLink, type NavItem, type NavLink, type Page, type SiteSettings, type TableCell } from "./types";
 
 export interface RenderOptions {
   /** URL prefix the site is served under, e.g. "https://cdn.example.com/sites/abc". */
@@ -85,6 +85,66 @@ function renderCell(c: TableCell, o: RenderOptions): string {
   return `<div class="cell">${img}${multiline(c.text)}</div>`;
 }
 
+/** Seconds on each carousel slide, kept within the limits; anything that isn't a number gets the default. */
+export const carouselInterval = (v: unknown): number => {
+  const n = Number(v);
+  if (v === null || v === "" || !Number.isFinite(n)) return CAROUSEL_LIMITS.defaultInterval;
+  const clamped = Math.min(Math.max(n, CAROUSEL_LIMITS.minInterval), CAROUSEL_LIMITS.maxInterval);
+  return Math.round(clamped * 10) / 10;
+};
+
+type CarouselBlock = Extract<Block, { type: "carousel" }>;
+
+const carouselSlides = (b: CarouselBlock): CarouselSlide[] =>
+  (Array.isArray(b.slides) ? b.slides : []).filter((s) => s?.src).slice(0, CAROUSEL_LIMITS.maxSlides);
+
+/** Each slide count and interval needs its own keyframes; this names them. */
+const carouselAnimation = (count: number, interval: number) => `slide${count}-${Math.round(interval * 10)}`;
+
+/**
+ * Keyframes that hold each slide for most of the interval, then slide to the next. The track
+ * ends on a copy of the first slide, so jumping back to the start for the next loop is invisible.
+ * Published pages can't run scripts, so the carousel is animated by CSS alone.
+ */
+function carouselKeyframes(count: number, interval: number): string {
+  const total = count * interval;
+  const move = Math.min(0.8, interval * 0.4); // seconds spent sliding
+  const pct = (t: number) => `${+((t / total) * 100).toFixed(3)}%`;
+  const at = (t: number, slide: number) => `${pct(t)}{transform:translateX(${-slide * 100}%)}`;
+  const frames: string[] = [];
+  for (let k = 0; k < count; k++) frames.push(at(k * interval, k), at((k + 1) * interval - move, k));
+  frames.push(at(total, count));
+  return `@keyframes ${carouselAnimation(count, interval)}{${frames.join("")}}`;
+}
+
+/** The keyframes needed by the carousels among these blocks, each set once. */
+const carouselStyles = (blocks: Block[]): string => {
+  const needed = new Map<string, string>();
+  for (const b of blocks) {
+    if (b.type !== "carousel") continue;
+    const count = carouselSlides(b).length;
+    const interval = carouselInterval(b.interval);
+    const name = carouselAnimation(count, interval);
+    if (count > 1 && !needed.has(name)) needed.set(name, carouselKeyframes(count, interval));
+  }
+  return [...needed.values()].join("\n");
+};
+
+function renderCarousel(b: CarouselBlock, o: RenderOptions): string {
+  const slides = carouselSlides(b);
+  if (!slides.length) return "";
+  const img = (s: CarouselSlide, alt: string) =>
+    `<img src="${escapeHtml(mediaUrl(s.src, o.base))}" alt="${escapeHtml(alt)}">`;
+  const items = slides.map((s) => `<div class="slide">${img(s, s.alt)}</div>`);
+  let animation = "";
+  if (slides.length > 1) {
+    const interval = carouselInterval(b.interval);
+    items.push(`<div class="slide" aria-hidden="true">${img(slides[0], "")}</div>`);
+    animation = ` style="animation-name:${carouselAnimation(slides.length, interval)};animation-duration:${+(slides.length * interval).toFixed(1)}s"`;
+  }
+  return `<div class="carousel" role="region" aria-roledescription="carousel" aria-label="Image carousel"><div class="track"${animation}>${items.join("")}</div></div>`;
+}
+
 function renderBlock(b: Block, o: RenderOptions): string {
   const s = fontAttr(b);
   switch (b.type) {
@@ -109,6 +169,8 @@ function renderBlock(b: Block, o: RenderOptions): string {
       return `<blockquote${s}><p>${inline(b.text).replace(/\n/g, "<br>")}</p>${
         b.cite ? `<cite>${escapeHtml(b.cite)}</cite>` : ""
       }</blockquote>`;
+    case "carousel":
+      return renderCarousel(b, o);
     case "divider":
       return "<hr>";
     case "cover": {
@@ -224,8 +286,16 @@ main>.cover:last-child{margin-bottom:-2rem}
 .bg-dark h1,.bg-dark h2,.bg-dark h3{color:#fff}
 .bg-dark hr{border-top-color:rgba(255,255,255,.5)}
 .bg-dark .bordered .cell{color:${c.text}}
+.carousel{position:relative;overflow:hidden;margin:1.5rem 0;aspect-ratio:16/9;border-radius:6px;background:${line}}
+.carousel .track{display:flex;height:100%;animation-timing-function:ease-in-out;animation-iteration-count:infinite}
+.carousel .slide{flex:0 0 100%;height:100%}
+.carousel img{display:block;width:100%;height:100%;object-fit:cover;border-radius:0}
+.carousel:hover .track{animation-play-state:paused}
+@media(prefers-reduced-motion:reduce){.carousel .track{animation:none!important}}
 @media(max-width:600px){.table{grid-template-columns:1fr}.bgblock{padding:2rem 1.25rem}}
 footer{padding:2rem 1.5rem;text-align:center;color:${muted};${fontCss(t.footer)};border-top:1px solid ${line}}
+footer p{margin:.35rem 0}
+footer a{color:${accent}}
 `;
 };
 
@@ -277,6 +347,9 @@ export function renderPage(
     main = `<main>\n${isHome ? "" : `<h1>${escapeHtml(page.title)}</h1>`}\n${blocks(page)}\n</main>`;
   }
 
+  const shown = onePage && isHome ? [page, ...(opts.sections ?? [])] : [page];
+  const carousels = carouselStyles(shown.flatMap((p) => p.blocks));
+
   const bodyClass = [onePage ? "onepage" : "", `hdr-${design.header}`, design.stickyHeader ? "sticky" : ""]
     .filter(Boolean)
     .join(" ");
@@ -287,7 +360,7 @@ export function renderPage(
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escapeHtml(page.title)} – ${escapeHtml(site.name)}</title>
-<style>${STYLES(accent, resolveStyle(site.style), design, opts.base)}</style>
+<style>${STYLES(accent, resolveStyle(site.style), design, opts.base)}${carousels}</style>
 </head>
 <body class="${bodyClass}" id="top">
 <header>
@@ -297,7 +370,7 @@ export function renderPage(
 <nav>${navHtml}</nav>
 </header>
 ${main}
-<footer>${escapeHtml(site.footerText)}</footer>
+<footer>${multiline(site.footerText)}</footer>
 </body>
 </html>`;
 }

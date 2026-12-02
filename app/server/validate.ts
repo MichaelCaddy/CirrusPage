@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { resolveDesign, type Design } from "../shared/design";
-import { SAFE_LINK } from "../shared/render";
+import { carouselInterval, SAFE_LINK } from "../shared/render";
 import { clampSize, DEFAULT_STYLE, isFontId, type FontSetting, type SiteStyle, type TextRole } from "../shared/style";
-import { MAX_MENU_ITEMS, TABLE_LIMITS, type Block, type BlockBackground, type TableCell, type MenuItem, type MenuLink, type Page, type SiteSettings } from "../shared/types";
+import { CAROUSEL_LIMITS, MAX_MENU_ITEMS, TABLE_LIMITS, type Block, type BlockBackground, type CarouselSlide, type TableCell, type MenuItem, type MenuLink, type Page, type SiteSettings } from "../shared/types";
 
 export class HttpError extends Error {
   constructor(public status: number, message: string) {
@@ -25,7 +25,7 @@ export function sanitizeSettings(body: any, current: SiteSettings): SiteSettings
     name: str(body?.name, 80).trim() || current.name,
     tagline: body?.tagline === undefined ? current.tagline : str(body.tagline, 160),
     accentColor: /^#[0-9a-f]{6}$/i.test(color) ? color : current.accentColor,
-    footerText: body?.footerText === undefined ? current.footerText : str(body.footerText, 200),
+    footerText: body?.footerText === undefined ? current.footerText : str(body.footerText, 1000),
     menu: body?.menu === undefined ? current.menu : sanitizeMenu(body.menu),
     style: body?.style === undefined ? current.style : sanitizeStyle(body.style),
     design: body?.design === undefined ? current.design : sanitizeDesign(body.design),
@@ -147,6 +147,8 @@ function sanitizeBlock(raw: any): Block {
       return { id, type: "divider" };
     case "table":
       return sanitizeTable(id, raw);
+    case "carousel":
+      return sanitizeCarousel(id, raw);
     case "cover":
       return {
         id,
@@ -179,6 +181,22 @@ function sanitizeTable(id: string, raw: any): Block {
       Array.from({ length: columns }, (_, i) => cell(Array.isArray(r) ? r[i] : undefined))
     ),
     ...blockFont(raw),
+  };
+}
+
+function sanitizeCarousel(id: string, raw: any): Block {
+  const slides = Array.isArray(raw.slides) ? raw.slides : [];
+  if (slides.length > CAROUSEL_LIMITS.maxSlides) {
+    throw new HttpError(400, `A carousel can have at most ${CAROUSEL_LIMITS.maxSlides} images`);
+  }
+  return {
+    id,
+    type: "carousel",
+    // Slides without a usable picture are dropped rather than published as broken images.
+    slides: slides
+      .map((s: any): CarouselSlide => ({ src: imageSrc(s?.src), alt: str(s?.alt, 300) }))
+      .filter((s: CarouselSlide) => s.src),
+    interval: carouselInterval(raw.interval),
   };
 }
 

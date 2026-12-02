@@ -33,9 +33,9 @@ await ctx.rebuild();
 await ctx.watch();
 
 // Stands in for S3's presigned POST endpoint.
-const handler = createHandler(async (key, contentType) => ({
+const handler = createHandler(async (key, headers) => ({
   url: `${ORIGIN}/__dev/upload`,
-  fields: { key, "Content-Type": contentType },
+  fields: { key, ...headers },
 }));
 
 createServer(async (req, res) => {
@@ -50,6 +50,7 @@ createServer(async (req, res) => {
     objects.set(String(form.get("key")), {
       body: Buffer.from(await file.arrayBuffer()),
       contentType: String(form.get("Content-Type")),
+      contentDisposition: form.get("Content-Disposition")?.toString(),
       lastModified: new Date(),
     });
     res.writeHead(204).end();
@@ -73,7 +74,11 @@ createServer(async (req, res) => {
     if (!object && url.pathname === "/") return void res.writeHead(302, { Location: "/admin" }).end();
     if (!object) return void res.writeHead(404).end("Not found");
     res
-      .writeHead(200, { "Content-Type": object.contentType ?? "application/octet-stream", ...PUBLISHED_SITE_HEADERS })
+      .writeHead(200, {
+        "Content-Type": object.contentType ?? "application/octet-stream",
+        ...(object.contentDisposition ? { "Content-Disposition": object.contentDisposition } : {}),
+        ...PUBLISHED_SITE_HEADERS,
+      })
       .end(object.body);
     return;
   }
