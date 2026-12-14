@@ -3,7 +3,8 @@
 //   Site      PK SITE  SK SETTINGS
 //   Page      PK SITE  SK PAGE#<id>
 //   Revision  PK SITE  SK REV#<pageId>#<id>    (ids sort oldest to newest)
-import { DeleteCommand, GetCommand, PutCommand, QueryCommand } from "@aws-sdk/lib-dynamodb";
+//   Domain    PK SITE  SK DOMAIN               (the custom domain, see domain.ts)
+import { DeleteCommand, GetCommand, PutCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import type { Page, Revision, Site } from "../shared/types";
 import { db, env } from "./aws";
 import { HttpError } from "./validate";
@@ -100,3 +101,54 @@ export async function deletePage(page: Page): Promise<void> {
   await Promise.all(items.map((i) => remove(PK, String(i.SK))));
   await remove(PK, `PAGE#${page.id}`);
 }
+
+// ---------- custom domain ----------
+const DOMAIN_KEY = { PK, SK: "DOMAIN" };
+
+export interface DomainRecord {
+  /** Set while the site has a custom domain. names[0] is the certificate's main name. */
+  names?: string[];
+  certificateArn?: string;
+  requestedAt?: string;
+  /**
+   * Certificates of removed domains. CloudFront keeps using a certificate for a few minutes
+   * after it is swapped out, and ACM refuses to delete it until then, so deletion is retried.
+   */
+  retiredCertificates?: string[];
+}
+
+export async function getDomainRecord(): Promise<DomainRecord> {
+  const { Item } = await db.send(new GetCommand({ TableName: env.contentTable, Key: DOMAIN_KEY }));
+  return Item ? strip<DomainRecord>(Item) : {};
+}
+
+export const putDomainRecord = (record: DomainRecord) =>
+  db.send(new PutCommand({ TableName: env.contentTable, Item: { ...DOMAIN_KEY, ...record } }));
+
+/** Saves a new domain unless another one was added meanwhile, e.g. by a second administrator. */
+export async function addDomainRecord(record: DomainRecord): Promise<boolean> {
+  try {
+    await db.send(
+      new PutCommand({
+        TableName: env.contentTable,
+        Item: { ...DOMAIN_KEY, ...record },
+        ConditionExpression: "attribute_not_exists(certificateArn)",
+      })
+    );
+    return true;
+  } catch (err) {
+    if ((err as Error).name === "ConditionalCheckFailedException") return false;
+    throw err;
+  }
+}
+
+/** Changes only the retired list, so it can't undo a domain being added at the same moment. */
+export const setRetiredCertificates = (retiredCertificates: string[]) =>
+  db.send(
+    new UpdateCommand({
+      TableName: env.contentTable,
+      Key: DOMAIN_KEY,
+      UpdateExpression: "SET retiredCertificates = :r",
+      ExpressionAttributeValues: { ":r": retiredCertificates },
+    })
+  );

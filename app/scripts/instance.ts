@@ -29,6 +29,8 @@ export interface Instance {
   usersTable: string;
   contentTable: string;
   jwtParam: string;
+  /** Written by the stack (template.yaml), once the instance has been deployed. */
+  distributionParam: string;
 }
 
 /** Reads an instance's settings, or exits with `usage` when the name is missing or invalid. */
@@ -50,6 +52,7 @@ export function loadInstance(name: string | undefined, usage: string): Instance 
     usersTable: `${prefix}-users`,
     contentTable: `${prefix}-content`,
     jwtParam: `/lambdahost/${name}/jwt-secret`,
+    distributionParam: `/lambdahost/${name}/distribution-id`,
   };
 }
 

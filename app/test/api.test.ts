@@ -1,4 +1,4 @@
-import { addUser, objects, resetContent, resetFakes, tables } from "../dev/fakes";
+import { addUser, certificates, distribution, fakeTimings, heldCertificates, objects, resetContent, resetFakes, tables, takenHostnames } from "../dev/fakes";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Block, Page, Revision, Site } from "../shared/types";
 import { hashPassword } from "../server/auth";
@@ -883,5 +883,149 @@ describe("template menus", () => {
     expect(out.match(/<nav>(.*?)<\/nav>/)![1]).toBe(
       '<a href="#top">Home</a><a href="#services">Services &amp; prices</a><a href="#reviews">Reviews</a><a href="#book">Book</a>'
     );
+  });
+});
+
+describe("custom domain", () => {
+  // Nothing happens by itself: the tests issue certificates and finish deployments directly.
+  fakeTimings.issueAfterMs = Infinity;
+  fakeTimings.deployAfterMs = Infinity;
+
+  const issue = (arn: string) => { certificates.get(arn)!.status = "ISSUED"; };
+  const finishDeploying = () => { distribution.deployedAt = 0; };
+  const onlyCertificate = () => [...certificates.keys()][0];
+
+  it("is for administrators only", async () => {
+    await call("POST", "/users", { email: "ed@example.com", password: PASSWORD, role: "editor" }, token);
+    const ed = await signIn("ed@example.com");
+    expect((await call("GET", "/domain", undefined, ed)).status).toBe(403);
+    expect((await call("POST", "/domain", { domain: "www.example.com" }, ed)).status).toBe(403);
+    expect(certificates.size).toBe(0);
+  });
+
+  it("starts with no domain and shows the CloudFront address", async () => {
+    const res = await call("GET", "/domain", undefined, token);
+    expect(res.data).toEqual({ cloudFrontDomain: distribution.domainName, domain: null, deploymentDomains: [] });
+  });
+
+  it("rejects things that aren't domain names", async () => {
+    for (const domain of ["", "example", "exa mple.com", "*.example.com", "user@example.com", "example.com:8080", "1.2.3.4", "-bad.example.com", "x.cloudfront.net"]) {
+      const res = await call("POST", "/domain", { domain }, token);
+      expect(res.status, domain).toBe(400);
+    }
+    expect(certificates.size).toBe(0);
+  });
+
+  it("tidies up what was typed, including international names", async () => {
+    const res = await call("POST", "/domain", { domain: " HTTPS://Shop.Example.COM./about " }, token);
+    expect(res.status).toBe(201);
+    expect(res.data.domain.names).toEqual(["shop.example.com"]);
+    await call("DELETE", "/domain", undefined, token);
+    const idn = await call("POST", "/domain", { domain: "bücher.example" }, token);
+    expect(idn.data.domain.names).toEqual(["xn--bcher-kva.example"]);
+  });
+
+  it("requests a tagged certificate and shows the DNS records to add", async () => {
+    const res = await call("POST", "/domain", { domain: "example.com", includeWww: true }, token);
+    expect(res.status).toBe(201);
+    const { domain } = res.data;
+    expect(domain).toMatchObject({ names: ["example.com", "www.example.com"], certificate: "pending", connected: false });
+    expect(domain.validationRecords).toHaveLength(2);
+    expect(domain.validationRecords[0]).toMatchObject({ type: "CNAME", verified: false });
+    expect(domain.validationRecords[0].name).not.toMatch(/\.$/); // ACM's trailing dot is removed
+    expect(domain.trafficRecords).toEqual([
+      { type: "CNAME", name: "example.com", value: distribution.domainName },
+      { type: "CNAME", name: "www.example.com", value: distribution.domainName },
+    ]);
+    const cert = certificates.get(onlyCertificate())!;
+    expect(cert.names).toEqual(["example.com", "www.example.com"]);
+    expect(cert.tags).toEqual([{ Key: "lambdahost:instance", Value: "local" }]);
+    // Not on CloudFront until the certificate is issued.
+    expect(distribution.config.Aliases.Items).toEqual([]);
+  });
+
+  it("connects the domain to CloudFront once the certificate is issued", async () => {
+    await call("POST", "/domain", { domain: "www.example.com" }, token);
+    const arn = onlyCertificate();
+    issue(arn);
+
+    const connected = (await call("GET", "/domain", undefined, token)).data.domain;
+    expect(connected).toMatchObject({ certificate: "issued", connected: true, deployed: false });
+    expect(connected.validationRecords[0].verified).toBe(true);
+    expect(distribution.config.Aliases).toEqual({ Quantity: 1, Items: ["www.example.com"] });
+    expect(distribution.config.ViewerCertificate).toEqual({
+      ACMCertificateArn: arn, SSLSupportMethod: "sni-only", MinimumProtocolVersion: "TLSv1.2_2021",
+    });
+    // The rest of the distribution is left alone.
+    expect(distribution.config.Comment).toBe("LambdaHost local");
+
+    finishDeploying();
+    const etag = distribution.etag;
+    expect((await call("GET", "/domain", undefined, token)).data.domain).toMatchObject({ connected: true, deployed: true });
+    expect(distribution.etag).toBe(etag); // checking again changes nothing
+  });
+
+  it("explains when the name is in use on another distribution, and retries later", async () => {
+    await call("POST", "/domain", { domain: "www.example.com" }, token);
+    issue(onlyCertificate());
+    takenHostnames.add("www.example.com");
+    const blocked = (await call("GET", "/domain", undefined, token)).data.domain;
+    expect(blocked.connected).toBe(false);
+    expect(blocked.problem).toMatch(/already in use on another CloudFront distribution/);
+
+    takenHostnames.clear();
+    const retried = (await call("GET", "/domain", undefined, token)).data.domain;
+    expect(retried.connected).toBe(true);
+    expect(retried.problem).toBeUndefined();
+  });
+
+  it("reports a failed certificate", async () => {
+    await call("POST", "/domain", { domain: "www.example.com" }, token);
+    Object.assign(certificates.get(onlyCertificate())!, { status: "FAILED", failureReason: "CAA_ERROR" });
+    const { domain } = (await call("GET", "/domain", undefined, token)).data;
+    expect(domain.certificate).toBe("failed");
+    expect(domain.failureReason).toMatch(/CAA/);
+  });
+
+  it("allows only one domain at a time", async () => {
+    await call("POST", "/domain", { domain: "www.example.com" }, token);
+    const second = await call("POST", "/domain", { domain: "www.other.com" }, token);
+    expect(second.status).toBe(409);
+    expect(certificates.size).toBe(1);
+  });
+
+  it("leaves a domain set in the deployment settings alone", async () => {
+    distribution.config.Aliases = { Quantity: 1, Items: ["site.fromconfig.com"] };
+    const info = (await call("GET", "/domain", undefined, token)).data;
+    expect(info.deploymentDomains).toEqual(["site.fromconfig.com"]);
+    const res = await call("POST", "/domain", { domain: "www.example.com" }, token);
+    expect(res.status).toBe(409);
+    expect(res.data.error).toMatch(/deployment settings/);
+    expect(certificates.size).toBe(0);
+  });
+
+  it("removes the domain from CloudFront and deletes its certificate once CloudFront lets go", async () => {
+    await call("POST", "/domain", { domain: "www.example.com" }, token);
+    const arn = onlyCertificate();
+    issue(arn);
+    await call("GET", "/domain", undefined, token);
+    heldCertificates.add(arn); // CloudFront still holds it for a few minutes
+
+    const removed = await call("DELETE", "/domain", undefined, token);
+    expect(removed.status).toBe(200);
+    expect(removed.data.domain).toBeNull();
+    expect(distribution.config.Aliases).toEqual({ Quantity: 0, Items: [] });
+    expect(distribution.config.ViewerCertificate).toEqual({ CloudFrontDefaultCertificate: true });
+    expect(certificates.has(arn)).toBe(true);
+
+    heldCertificates.clear();
+    await call("GET", "/domain", undefined, token);
+    expect(certificates.has(arn)).toBe(false);
+
+    // A new domain can be added straight away.
+    expect((await call("POST", "/domain", { domain: "www.other.com" }, token)).status).toBe(201);
+    expect((await call("DELETE", "/domain", undefined, token)).status).toBe(200);
+    expect(certificates.size).toBe(0); // never attached, so deleted at once
+    expect((await call("DELETE", "/domain", undefined, token)).status).toBe(404);
   });
 });

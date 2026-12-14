@@ -338,3 +338,18 @@ legend { padding: 0 4px; font-weight: 600; }
 /* Thumbnails render the page at desktop width, then scale it down. */
 .thumbframe { position: relative; height: 170px; overflow: hidden; border-bottom: 1px solid var(--line); background: #fff; pointer-events: none; }
 .thumbframe iframe { position: absolute; top: 0; left: 0; width: 1200px; height: 680px; border: 0; transform: scale(.25); transform-origin: 0 0; }
+
+/* Domain */
+.domain { max-width: 860px; }
+.domain .heading-row { margin-bottom: 0; flex-wrap: wrap; }
+.domainstep h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 17px; }
+.domainstep p { margin: 0; }
+.domainstep .notice { margin: 0; }
+.stepnumber { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--brand); color: #fff; font-size: 13px; }
+.badge.done { background: #ecfdf3; color: var(--ok); }
+.badge.failed { background: #fef3f2; color: var(--danger); }
+.badge.todo { background: #fffaeb; color: #b54708; }
+.badge.waiting { background: #eff4ff; color: var(--brand); }
+.dnstable { margin-bottom: 4px; }
+.dnstable code { font-size: 13px; word-break: break-all; }
+.dnstable .copy { margin-left: 6px; font-size: 12px; }

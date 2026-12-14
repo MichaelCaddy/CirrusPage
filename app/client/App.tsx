@@ -9,6 +9,7 @@ import { MediaLibrary } from "./views/MediaLibrary";
 import { PagesList } from "./views/PagesList";
 import { Settings } from "./views/Settings";
 import { Design } from "./views/Design";
+import { Domain } from "./views/Domain";
 import { Setup } from "./views/Setup";
 import { Users } from "./views/Users";
 
@@ -18,6 +19,7 @@ const MENU = [
   { path: "media", label: "Media", icon: "▧" },
   { path: "design", label: "Design", icon: "✎" },
   { path: "settings", label: "Settings", icon: "⚙" },
+  { path: "domain", label: "Domain", icon: "◎", adminOnly: true },
   { path: "users", label: "Users", icon: "☺", adminOnly: true },
 ];
 
@@ -61,6 +63,8 @@ function Admin({ onSignOut }: { onSignOut: () => void }) {
     view = <MediaLibrary site={site} />;
   } else if (section === "design") {
     view = <Design site={site} onSaved={setSite} />;
+  } else if (section === "domain" && isAdmin) {
+    view = <Domain />;
   } else if (section === "users" && isAdmin) {
     view = <Users me={session.email} />;
   } else if (section === "settings") {

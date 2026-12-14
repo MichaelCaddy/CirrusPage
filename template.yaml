@@ -16,7 +16,9 @@ Parameters:
   DomainName:
     Type: String
     Default: ""
-    Description: Optional custom hostname for the site and its admin, e.g. mysite.mydomain.com
+    # Usually left to the admin app's Domain page, which requests the certificate itself. The deploy
+    # script passes the domain set there back in here, so deploying doesn't take it off CloudFront.
+    Description: Optional custom hostnames for the site and its admin, comma separated, e.g. mysite.mydomain.com
   CertificateArn:
     Type: String
     Default: ""
@@ -26,7 +28,7 @@ Parameters:
   HostedZoneId:
     Type: String
     Default: ""
-    Description: Optional Route 53 hosted zone for DomainName. When set, the DNS records are created for you.
+    Description: Optional Route 53 hosted zone for the first DomainName. When set, its DNS records are created for you.
 
 Conditions:
   HasDomain: !Not [!Equals [!Ref DomainName, ""]]
@@ -208,7 +210,7 @@ Resources:
         HttpVersion: http2and3
         IPV6Enabled: true
         PriceClass: PriceClass_100
-        Aliases: !If [HasDomain, [!Ref DomainName], !Ref AWS::NoValue]
+        Aliases: !If [HasDomain, !Split [",", !Ref DomainName], !Ref AWS::NoValue]
         ViewerCertificate: !If
           - HasDomain
           - AcmCertificateArn: !Ref CertificateArn
@@ -296,6 +298,8 @@ Resources:
           # Created by the deploy script, one per instance: a session from one instance must not
           # work on another, even for someone with a login on both.
           JWT_SECRET_PARAM: !Sub "/lambdahost/${InstanceName}/jwt-secret"
+          INSTANCE_NAME: !Ref InstanceName
+          DISTRIBUTION_ID_PARAM: !Sub "/lambdahost/${InstanceName}/distribution-id"
       Policies:
         # Read and write: administrators manage users from the admin app's Users page.
         - DynamoDBCrudPolicy:
@@ -307,7 +311,25 @@ Resources:
         - Statement:
             - Effect: Allow
               Action: ssm:GetParameter
-              Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/lambdahost/${InstanceName}/jwt-secret"
+              Resource:
+                - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/lambdahost/${InstanceName}/jwt-secret"
+                - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/lambdahost/${InstanceName}/distribution-id"
+            # Custom domains (server/domain.ts): certificates are requested in us-east-1, tagged with
+            # the instance's name, and the instance can only see and delete certificates with its tag.
+            - Effect: Allow
+              Action: [acm:RequestCertificate, acm:AddTagsToCertificate]
+              Resource: "*"
+              Condition:
+                StringEquals:
+                  aws:RequestTag/lambdahost:instance: !Ref InstanceName
+                ForAllValues:StringEquals:
+                  aws:TagKeys: [lambdahost:instance]
+            - Effect: Allow
+              Action: [acm:DescribeCertificate, acm:DeleteCertificate]
+              Resource: !Sub "arn:${AWS::Partition}:acm:us-east-1:${AWS::AccountId}:certificate/*"
+              Condition:
+                StringEquals:
+                  aws:ResourceTag/lambdahost:instance: !Ref InstanceName
       Events:
         # Sign-in has its own route so it gets its own throttle: flooding it can't slow down
         # people who are already editing. Per-account limits are in server/throttle.ts.
@@ -333,6 +355,30 @@ Resources:
             Path: /admin/{proxy+}
             Method: ANY
 
+  # The function can't be given the distribution's id directly: the distribution depends on the API,
+  # which depends on the function, so an environment variable or role statement naming it would be
+  # circular. It reads the id from here instead, and gets its CloudFront rights from the separate
+  # policy below, which nothing else depends on.
+  DistributionIdParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub "/lambdahost/${InstanceName}/distribution-id"
+      Type: String
+      Value: !Ref Distribution
+      Description: !Sub "CloudFront distribution of LambdaHost instance ${InstanceName}"
+
+  # Lets the admin app's Domain page add and remove the distribution's custom domain.
+  EditorDistributionPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: manage-custom-domain
+      Roles: [!Ref EditorFunctionRole]
+      PolicyDocument:
+        Statement:
+          - Effect: Allow
+            Action: [cloudfront:GetDistribution, cloudfront:UpdateDistribution]
+            Resource: !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
+
   # Points the custom domain at CloudFront when its DNS is hosted in Route 53.
   SiteDnsRecords:
     Type: AWS::Route53::RecordSetGroup
@@ -340,12 +386,12 @@ Resources:
     Properties:
       HostedZoneId: !Ref HostedZoneId
       RecordSets:
-        - Name: !Ref DomainName
+        - Name: !Select [0, !Split [",", !Ref DomainName]]
           Type: A
           AliasTarget:
             DNSName: !GetAtt Distribution.DomainName
             HostedZoneId: Z2FDTNDATAQYW2 # the fixed hosted zone of every CloudFront distribution
-        - Name: !Ref DomainName
+        - Name: !Select [0, !Split [",", !Ref DomainName]]
           Type: AAAA
           AliasTarget:
             DNSName: !GetAtt Distribution.DomainName
@@ -358,9 +404,15 @@ Outputs:
     Description: Logins, managed on the admin app's Users page or with the create-user and revoke-sessions scripts
     Value: !Ref UsersTable
   SiteUrl:
-    Value: !If [HasDomain, !Sub "https://${DomainName}/", !Sub "https://${Distribution.DomainName}/"]
+    Value: !If
+      - HasDomain
+      - !Sub ["https://${Name}/", { Name: !Select [0, !Split [",", !Ref DomainName]] }]
+      - !Sub "https://${Distribution.DomainName}/"
   AdminUrl:
-    Value: !If [HasDomain, !Sub "https://${DomainName}/admin", !Sub "https://${Distribution.DomainName}/admin"]
+    Value: !If
+      - HasDomain
+      - !Sub ["https://${Name}/admin", { Name: !Select [0, !Split [",", !Ref DomainName]] }]
+      - !Sub "https://${Distribution.DomainName}/admin"
   CloudFrontDomain:
-    Description: Point your domain's CNAME record here when its DNS is not in Route 53
+    Description: Point your domain's CNAME record here (the admin app's Domain page shows the records to add)
     Value: !GetAtt Distribution.DomainName

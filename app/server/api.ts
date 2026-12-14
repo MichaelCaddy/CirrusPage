@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { BulkAction, Page, Site } from "../shared/types";
 import { login, normalizeEmail, verifyToken } from "./auth";
+import { addDomain, getDomain, removeDomain } from "./domain";
 import { deleteMedia, listMedia, mediaKey, planUpload, Presign } from "./media";
 import { findTemplate, templatePages } from "../shared/templates";
 import { publishSite } from "./publish";
@@ -263,6 +264,16 @@ async function handleUsers(req: ApiRequest, me: SignedInUser): Promise<ApiResult
   throw notFound();
 }
 
+// ---------- custom domain (administrators only) ----------
+async function handleDomain(req: ApiRequest, me: SignedInUser): Promise<ApiResult> {
+  if (me.role !== "admin") throw new HttpError(403, "Only administrators can change the website's domain");
+  if (req.parts.length > 1) throw notFound();
+  if (req.method === "GET") return ok(await getDomain());
+  if (req.method === "POST") return ok(await addDomain(req.body), 201);
+  if (req.method === "DELETE") return ok(await removeDomain());
+  throw notFound();
+}
+
 // ---------- router ----------
 export async function handleApi(req: ApiRequest, presign: Presign): Promise<ApiResult> {
   const { method, parts, body, authorization } = req;
@@ -289,6 +300,7 @@ export async function handleApi(req: ApiRequest, presign: Presign): Promise<ApiR
 
   if (parts[0] === "me" && parts.length === 1 && method === "GET") return ok(me);
   if (parts[0] === "users") return handleUsers(req, me);
+  if (parts[0] === "domain") return handleDomain(req, me);
 
   // Every signed-in user edits the same website.
   const site = await store.getSite();

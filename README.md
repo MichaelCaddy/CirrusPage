@@ -111,7 +111,7 @@ Optional settings for an instance go in `instances/<name>.json`. The deploy scri
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `region` | `ap-southeast-2` | Where the instance runs. The user scripts use it too. |
-| `domainName` | none | Custom hostname for the site and its admin. |
+| `domainName` | none | Custom hostname for the site and its admin (comma separated for several). Usually set on the admin app's Domain page instead. |
 | `certificateArn` | none | ACM certificate in **us-east-1** covering `domainName`. Required with `domainName`. |
 | `hostedZoneId` | none | Route 53 zone for `domainName`. When set, the DNS records are created for you. |
 
@@ -119,9 +119,24 @@ Removing a setting and deploying again removes it from the instance.
 
 #### Using your own domain
 
-To serve an instance at `https://mysite.mydomain.com`, with the admin at `https://mysite.mydomain.com/admin`:
+Administrators can give a website its own domain from the admin app's **Domain** page, with no deploy needed:
 
-1. **Request a certificate in us-east-1.** CloudFront only uses certificates from that region, wherever the instance runs.
+1. **Enter the domain**, e.g. `www.mydomain.com` (optionally ticking *Also use www.* for a root domain). LambdaHost requests a free ACM certificate for it in us-east-1, the only region CloudFront uses, tagged `lambdahost:instance=<name>`.
+2. **Add the validation CNAME records** the page shows at the domain's DNS provider. ACM checks for them and issues the certificate, usually within minutes. Leave them in place: ACM uses them to renew the certificate every year.
+3. **The domain is connected automatically.** While the page is open it checks every 10 seconds, and as soon as the certificate is issued it adds the domain to the CloudFront distribution's aliases along with the certificate. CloudFront then takes 5–15 minutes to roll the change out.
+4. **Point the domain at CloudFront** with the CNAME record the page shows (`mysite.mydomain.com` → `dxxxx.cloudfront.net`). A root domain such as `mydomain.com` can't have a CNAME record: use your DNS provider's ALIAS or ANAME record, or a Route 53 alias record.
+
+*Remove domain* takes the domain off CloudFront and deletes its certificate. CloudFront keeps using a replaced certificate for a few minutes, so if ACM refuses to delete it straight away, it is deleted the next time the Domain page is opened.
+
+A website has one domain at a time (plus its `www.` form). The Lambda reads the distribution's id from the SSM parameter `/lambdahost/<name>/distribution-id`, which the stack creates, and can only manage certificates tagged with its own instance name.
+
+`npm run deploy` keeps a domain added this way: it reads it from the content table and passes it to the stack, so CloudFormation doesn't take it off the distribution again.
+
+##### Setting the domain in the instance settings instead
+
+You can also manage the certificate yourself and set the domain at deploy time. Use either this or the Domain page, not both: the deploy script stops if both have a domain, and the Domain page doesn't let you add one while the instance settings have one.
+
+1. **Request a certificate in us-east-1.**
 
    ```sh
    aws acm request-certificate --region us-east-1 --domain-name mysite.mydomain.com --validation-method DNS
@@ -129,13 +144,11 @@ To serve an instance at `https://mysite.mydomain.com`, with the admin at `https:
      --query "Certificate.DomainValidationOptions[0].ResourceRecord"
    ```
 
-   Add the CNAME record that the second command shows to your domain's DNS, then wait for the certificate's status to become `ISSUED` (usually a few minutes). A wildcard certificate such as `*.mydomain.com` can serve several instances.
+   Add the CNAME record that the second command shows to your domain's DNS, then wait for the certificate's status to become `ISSUED`. A wildcard certificate such as `*.mydomain.com` can serve several instances.
 
-2. **Add `domainName` and `certificateArn`** (and `hostedZoneId` if the DNS is in Route 53) to `instances/mysite.json`, then run `npm run deploy -- mysite`.
+2. **Add `domainName` and `certificateArn`** (and `hostedZoneId` if the DNS is in Route 53) to `instances/mysite.json`, then run `npm run deploy -- mysite`. `domainName` can list several names separated by commas; the certificate must cover them all.
 
 3. **Point the domain at CloudFront** (skip this if you set `hostedZoneId`). Create a CNAME record from `mysite.mydomain.com` to the `CloudFrontDomain` stack output (`dxxxx.cloudfront.net`).
-
-A root domain such as `mydomain.com` can't have a CNAME record. Use Route 53 with `hostedZoneId`, or a DNS provider that supports ALIAS or ANAME records.
 
 #### Removing an instance
 
@@ -146,6 +159,8 @@ aws s3 rm s3://lambdahost-mysite-<account id>-<region> --recursive   # the bucke
 sam delete --stack-name lambdahost-mysite --region <region>
 aws ssm delete-parameter --name /lambdahost/mysite/jwt-secret --region <region>
 ```
+
+If the website had a domain added on its Domain page, also delete its certificate in ACM (us-east-1, tagged `lambdahost:instance=mysite`) once the stack is gone.
 
 ### Managing users
 

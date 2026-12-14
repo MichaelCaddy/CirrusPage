@@ -1,6 +1,6 @@
 import type { Design } from "../shared/design";
 import type { SiteStyle } from "../shared/style";
-import { MAX_UPLOAD_BYTES, mediaKind, type BulkAction, type MediaItem, type MenuItem, type Page, type Revision, type Site, type UserRole, type UserSummary } from "../shared/types";
+import { MAX_UPLOAD_BYTES, mediaKind, type BulkAction, type DomainInfo, type MediaItem, type MenuItem, type Page, type Revision, type Site, type UserRole, type UserSummary } from "../shared/types";
 
 const BASE = "/admin/api";
 const TOKEN_KEY = "lambdahost_token";
@@ -80,6 +80,11 @@ export const api = {
     request<UserSummary>("POST", "/users", { email, password, role }),
   updateUser: (email: string, change: UserChange) => request<UserSummary>("PUT", userPath(email), change),
   deleteUser: (email: string) => request<unknown>("DELETE", userPath(email)),
+
+  /** Administrators only. Also connects the domain to CloudFront once its certificate is issued. */
+  getDomain: () => request<DomainInfo>("GET", "/domain"),
+  addDomain: (domain: string, includeWww: boolean) => request<DomainInfo>("POST", "/domain", { domain, includeWww }),
+  removeDomain: () => request<DomainInfo>("DELETE", "/domain"),
 
   listMedia: () => request<MediaItem[]>("GET", "/media"),
   deleteMedia: (file: string) => request<unknown>("DELETE", `/media/${file}`),

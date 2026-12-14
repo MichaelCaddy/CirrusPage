@@ -4,7 +4,10 @@
 // Uses your AWS credentials and needs the AWS SAM CLI.
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { CloudFrontClient, GetDistributionCommand } from "@aws-sdk/client-cloudfront";
+import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { GetParameterCommand, PutParameterCommand, SSMClient } from "@aws-sdk/client-ssm";
+import { DynamoDBDocumentClient, GetCommand } from "@aws-sdk/lib-dynamodb";
 import { loadInstance, ROOT } from "./instance";
 
 const instance = loadInstance(process.argv[2], "npm run deploy -- <instance>");
@@ -33,12 +36,50 @@ try {
   console.log(`Created the signing key ${instance.jwtParam}`);
 }
 
+/**
+ * The domain added on the admin app's Domain page, once it is connected to CloudFront. The
+ * distribution is part of the stack, so CloudFormation would take the domain off it again unless
+ * the stack is told about it.
+ */
+async function portalDomain(): Promise<{ names: string[]; certificateArn: string } | null> {
+  const db = DynamoDBDocumentClient.from(new DynamoDBClient({ region: instance.region }));
+  let record: Record<string, any> | undefined;
+  try {
+    ({ Item: record } = await db.send(new GetCommand({ TableName: instance.contentTable, Key: { PK: "SITE", SK: "DOMAIN" } })));
+  } catch (err) {
+    if ((err as Error).name === "ResourceNotFoundException") return null; // first deploy
+    throw err;
+  }
+  if (!record?.names?.length || !record.certificateArn) return null;
+
+  const { Parameter } = await ssm.send(new GetParameterCommand({ Name: instance.distributionParam }));
+  const cloudfront = new CloudFrontClient({ region: "us-east-1" });
+  const { Distribution } = await cloudfront.send(new GetDistributionCommand({ Id: Parameter!.Value! }));
+  const config = Distribution?.DistributionConfig;
+  const aliases = config?.Aliases?.Items ?? [];
+  const connected =
+    config?.ViewerCertificate?.ACMCertificateArn === record.certificateArn &&
+    record.names.every((n: string) => aliases.includes(n));
+  // Not connected yet: the admin app connects it when its certificate is issued.
+  return connected ? { names: record.names, certificateArn: record.certificateArn } : null;
+}
+
+const fromPortal = await portalDomain();
+if (fromPortal && config.domainName) {
+  console.error(
+    `${instance.configFile} sets domainName, but ${fromPortal.names.join(", ")} was added on the admin app's Domain page.\n` +
+    "Use one or the other: remove domainName and certificateArn from the file, or remove the domain in the admin app."
+  );
+  process.exit(1);
+}
+if (fromPortal) console.log(`Keeping the domain set in the admin app: ${fromPortal.names.join(", ")}`);
+
 // Every parameter is passed, even when blank: sam deploy would otherwise keep the previous value,
 // so removing the domain from the config file would leave it on the stack.
 const parameters = {
   InstanceName: instance.name,
-  DomainName: config.domainName ?? "",
-  CertificateArn: config.certificateArn ?? "",
+  DomainName: fromPortal?.names.join(",") ?? config.domainName ?? "",
+  CertificateArn: fromPortal?.certificateArn ?? config.certificateArn ?? "",
   HostedZoneId: config.hostedZoneId ?? "",
 };
 

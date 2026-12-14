@@ -172,3 +172,46 @@ export interface UserSummary {
   disabled: boolean;
   createdAt?: string;
 }
+
+/** A DNS record the site owner adds at their DNS provider. */
+export interface DnsRecord {
+  type: "CNAME";
+  name: string;
+  value: string;
+  /** Validation records only: ACM has seen this record. */
+  verified?: boolean;
+}
+
+/** Where the custom domain's certificate is: ACM checks the validation records, then issues it. */
+export type CertificateStatus = "requested" | "pending" | "issued" | "failed";
+
+/** The website's own domain, added on the admin app's Domain page. */
+export interface CustomDomain {
+  /** The first is the main address; a second is the www. form when the owner asked for it. */
+  names: string[];
+  certificate: CertificateStatus;
+  /** Why the certificate failed, in ACM's words. */
+  failureReason?: string;
+  /** Proves ownership to ACM. Empty for a few seconds after the domain is added. */
+  validationRecords: DnsRecord[];
+  /** Sends visitors to CloudFront. Needed once the domain is connected. */
+  trafficRecords: DnsRecord[];
+  /** CloudFront answers for these names with the domain's certificate. */
+  connected: boolean;
+  /** CloudFront has finished rolling the latest change out to all its locations. */
+  deployed: boolean;
+  /** A reason connecting failed, e.g. the name is in use on another CloudFront distribution. */
+  problem?: string;
+  requestedAt: string;
+}
+
+export interface DomainInfo {
+  /** The distribution's own address (dxxxx.cloudfront.net), where traffic records point. */
+  cloudFrontDomain: string;
+  domain: CustomDomain | null;
+  /**
+   * Names set on the distribution by the instance's deployment settings (instances/<name>.json)
+   * rather than this page. While there are any, a domain can't be added here.
+   */
+  deploymentDomains: string[];
+}
