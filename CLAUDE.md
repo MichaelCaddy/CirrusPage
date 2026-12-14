@@ -1,4 +1,4 @@
-# Project Name: LambdaHost
+# Project Name: CirrusPage
 
 ## Core Project Overview
 - **Purpose**: A content management systems that lets you build and manage websites without needing to write code.  It runs on AWS and is designed to be as cheap to run as possible.  This will be used as an AWS hosting environment to allow people to spin up serverless CMS that will operate based on visitor usage and be nearly zero cost if there is no visitors or edits. There should be no RDS or ongoing container costs. 

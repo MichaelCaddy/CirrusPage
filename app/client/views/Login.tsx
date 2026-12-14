@@ -1,4 +1,5 @@
 import { FormEvent, useState } from "react";
+import { LOGO_DATA_URI } from "../../shared/logo";
 import { api, errorMessage, session } from "../api";
 
 export function Login({ onSuccess }: { onSuccess: () => void }) {
@@ -23,7 +24,7 @@ export function Login({ onSuccess }: { onSuccess: () => void }) {
 
   return (
     <div className="center login">
-      <div className="logo-large">λ LambdaHost</div>
+      <div className="logo-large"><img src={LOGO_DATA_URI} alt="" /> CirrusPage</div>
       <form className="card stack" onSubmit={submit}>
         <label>
           Email

@@ -92,7 +92,7 @@ describe("auth", () => {
   });
 
   it("rejects existing tokens once sessions are revoked, the user is disabled or deleted", async () => {
-    const users = tables.get("LambdaHostUsers")!;
+    const users = tables.get("CirrusPageUsers")!;
     expect((await call("GET", "/site", undefined, token)).status).toBe(200);
 
     users.get("owner@example.com")!.tokenVersion = 1; // what scripts/revoke-sessions.ts does
@@ -939,7 +939,7 @@ describe("custom domain", () => {
     ]);
     const cert = certificates.get(onlyCertificate())!;
     expect(cert.names).toEqual(["example.com", "www.example.com"]);
-    expect(cert.tags).toEqual([{ Key: "lambdahost:instance", Value: "local" }]);
+    expect(cert.tags).toEqual([{ Key: "cirruspage:instance", Value: "local" }]);
     // Not on CloudFront until the certificate is issued.
     expect(distribution.config.Aliases.Items).toEqual([]);
   });
@@ -957,7 +957,7 @@ describe("custom domain", () => {
       ACMCertificateArn: arn, SSLSupportMethod: "sni-only", MinimumProtocolVersion: "TLSv1.2_2021",
     });
     // The rest of the distribution is left alone.
-    expect(distribution.config.Comment).toBe("LambdaHost local");
+    expect(distribution.config.Comment).toBe("CirrusPage local");
 
     finishDeploying();
     const etag = distribution.etag;

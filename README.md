@@ -1,4 +1,4 @@
-# LambdaHost
+# CirrusPage
 
 A serverless CMS for building and managing a website without writing code. Each installation hosts one website, and everyone with a login edits that same site. Editors work in a React admin app; every publish writes plain static HTML to S3, so the live site costs almost nothing to host and needs no database or running servers.
 
@@ -74,14 +74,14 @@ For an instance called `mysite`:
 
 | Resource | Name |
 | --- | --- |
-| CloudFormation stack | `lambdahost-mysite` |
-| DynamoDB tables | `lambdahost-mysite-users`, `lambdahost-mysite-content` |
-| S3 bucket | `lambdahost-mysite-<account id>-<region>` |
-| Lambda function | `lambdahost-mysite-editor` |
-| API, CloudFront functions and policies | `lambdahost-mysite-…` |
-| Token signing key (SSM) | `/lambdahost/mysite/jwt-secret` |
+| CloudFormation stack | `cirruspage-mysite` |
+| DynamoDB tables | `cirruspage-mysite-users`, `cirruspage-mysite-content` |
+| S3 bucket | `cirruspage-mysite-<account id>-<region>` |
+| Lambda function | `cirruspage-mysite-editor` |
+| API, CloudFront functions and policies | `cirruspage-mysite-…` |
+| Token signing key (SSM) | `/cirruspage/mysite/jwt-secret` |
 
-Every resource is also tagged `lambdahost:instance=mysite`, so costs can be split by instance in Cost Explorer once you activate that tag as a cost allocation tag.
+Every resource is also tagged `cirruspage:instance=mysite`, so costs can be split by instance in Cost Explorer once you activate that tag as a cost allocation tag.
 
 ```sh
 # Create or update an instance. The first deploy also creates its signing key.
@@ -121,14 +121,14 @@ Removing a setting and deploying again removes it from the instance.
 
 Administrators can give a website its own domain from the admin app's **Domain** page, with no deploy needed:
 
-1. **Enter the domain**, e.g. `www.mydomain.com` (optionally ticking *Also use www.* for a root domain). LambdaHost requests a free ACM certificate for it in us-east-1, the only region CloudFront uses, tagged `lambdahost:instance=<name>`.
+1. **Enter the domain**, e.g. `www.mydomain.com` (optionally ticking *Also use www.* for a root domain). CirrusPage requests a free ACM certificate for it in us-east-1, the only region CloudFront uses, tagged `cirruspage:instance=<name>`.
 2. **Add the validation CNAME records** the page shows at the domain's DNS provider. ACM checks for them and issues the certificate, usually within minutes. Leave them in place: ACM uses them to renew the certificate every year.
 3. **The domain is connected automatically.** While the page is open it checks every 10 seconds, and as soon as the certificate is issued it adds the domain to the CloudFront distribution's aliases along with the certificate. CloudFront then takes 5–15 minutes to roll the change out.
 4. **Point the domain at CloudFront** with the CNAME record the page shows (`mysite.mydomain.com` → `dxxxx.cloudfront.net`). A root domain such as `mydomain.com` can't have a CNAME record: use your DNS provider's ALIAS or ANAME record, or a Route 53 alias record.
 
 *Remove domain* takes the domain off CloudFront and deletes its certificate. CloudFront keeps using a replaced certificate for a few minutes, so if ACM refuses to delete it straight away, it is deleted the next time the Domain page is opened.
 
-A website has one domain at a time (plus its `www.` form). The Lambda reads the distribution's id from the SSM parameter `/lambdahost/<name>/distribution-id`, which the stack creates, and can only manage certificates tagged with its own instance name.
+A website has one domain at a time (plus its `www.` form). The Lambda reads the distribution's id from the SSM parameter `/cirruspage/<name>/distribution-id`, which the stack creates, and can only manage certificates tagged with its own instance name.
 
 `npm run deploy` keeps a domain added this way: it reads it from the content table and passes it to the stack, so CloudFormation doesn't take it off the distribution again.
 
@@ -155,12 +155,12 @@ You can also manage the certificate yourself and set the domain at deploy time. 
 This permanently deletes the instance's website, uploads and users:
 
 ```sh
-aws s3 rm s3://lambdahost-mysite-<account id>-<region> --recursive   # the bucket must be empty first
-sam delete --stack-name lambdahost-mysite --region <region>
-aws ssm delete-parameter --name /lambdahost/mysite/jwt-secret --region <region>
+aws s3 rm s3://cirruspage-mysite-<account id>-<region> --recursive   # the bucket must be empty first
+sam delete --stack-name cirruspage-mysite --region <region>
+aws ssm delete-parameter --name /cirruspage/mysite/jwt-secret --region <region>
 ```
 
-If the website had a domain added on its Domain page, also delete its certificate in ACM (us-east-1, tagged `lambdahost:instance=mysite`) once the stack is gone.
+If the website had a domain added on its Domain page, also delete its certificate in ACM (us-east-1, tagged `cirruspage:instance=mysite`) once the stack is gone.
 
 ### Managing users
 
@@ -191,4 +191,4 @@ There are no fixed-price resources such as RDS or containers. DynamoDB is on-dem
 
 ## Copyright and licence
 
-Copyright © 2026 Michael Caddy ([github.com/MichaelCaddy](https://github.com/MichaelCaddy)). You're free to use LambdaHost to build and host your own websites, but not to sell websites or hosting to other people. See [LICENSE](LICENSE) for the full terms.
+Copyright © 2026 Michael Caddy ([github.com/MichaelCaddy](https://github.com/MichaelCaddy)). You're free to use CirrusPage to build and host your own websites, but not to sell websites or hosting to other people. See [LICENSE](LICENSE) for the full terms.

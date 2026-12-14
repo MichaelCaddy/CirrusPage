@@ -1,23 +1,23 @@
 {
-  "name": "LambdaHost",
+  "name": "CirrusPage",
   "image": "mcr.microsoft.com/devcontainers/javascript-node:22-bookworm",
 
   // node_modules lives in a Docker volume rather than the project folder. It holds Linux
   // binaries that must stay separate from a Windows install, and a volume is much faster
   // than a folder shared from Windows.
   "mounts": [
-    "source=lambdahost-node-modules,target=${containerWorkspaceFolder}/node_modules,type=volume"
+    "source=cirruspage-node-modules,target=${containerWorkspaceFolder}/node_modules,type=volume"
   ],
   // Git distrusts folders shared from Windows because their owner appears to differ. Setting
   // this system-wide leaves the git identity VS Code copies into ~/.gitconfig untouched.
-  "postCreateCommand": "sudo chown node node_modules && sudo git config --system --add safe.directory ${containerWorkspaceFolder} && npm install",
+  "postCreateCommand": "sudo chown node node_modules && sudo git config --system --add safe.directory ${containerWorkspaceFolder} && npm install && bash .devcontainer/install-aws-tools.sh",
   "remoteUser": "node",
 
   // Open the editor at http://localhost:5174/admin. Use localhost rather than a container IP,
   // because the dev server builds its links and upload addresses from that URL.
   "forwardPorts": [5174],
   "portsAttributes": {
-    "5174": { "label": "LambdaHost editor", "onAutoForward": "notify" }
+    "5174": { "label": "CirrusPage editor", "onAutoForward": "notify" }
   },
 
   "customizations": {

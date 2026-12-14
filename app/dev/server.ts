@@ -94,6 +94,6 @@ createServer(async (req, res) => {
   res.writeHead(result.statusCode ?? 200, result.headers as Record<string, string>);
   res.end(result.isBase64Encoded ? Buffer.from(result.body ?? "", "base64") : result.body);
 }).listen(PORT, () => {
-  console.log(`\nLambdaHost editor: ${ORIGIN}/admin`);
+  console.log(`\nCirrusPage editor: ${ORIGIN}/admin`);
   console.log(`Sign in with ${EMAIL} / ${PASSWORD}\n`);
 });

@@ -18,8 +18,8 @@ export const acm = new ACMClient({ region: "us-east-1" });
 export const cloudfront = new CloudFrontClient({ region: "us-east-1" });
 
 export const env = {
-  get usersTable() { return process.env.USERS_TABLE ?? "LambdaHostUsers"; },
-  get contentTable() { return process.env.CONTENT_TABLE ?? "LambdaHostContent"; },
+  get usersTable() { return process.env.USERS_TABLE ?? "CirrusPageUsers"; },
+  get contentTable() { return process.env.CONTENT_TABLE ?? "CirrusPageContent"; },
   get bucket() { return process.env.SITE_BUCKET!; },
   /** Set when deployed behind CloudFront, which adds it to every request (see http.ts). */
   get originSecret() { return process.env.ORIGIN_SECRET ?? ""; },

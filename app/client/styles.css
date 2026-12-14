@@ -63,7 +63,8 @@ label small { font-weight: 400; }
 
 .center { min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 16px; }
 .login { background: var(--bar); }
-.logo-large { color: #fff; font-size: 24px; font-weight: 700; }
+.logo-large { display: flex; align-items: center; gap: 10px; color: #fff; font-size: 24px; font-weight: 700; }
+.logo-large img { width: 36px; height: 36px; }
 .card { width: min(360px, 100%); padding: 24px; background: var(--surface); border-radius: 10px; }
 .card button { width: 100%; }
 
@@ -73,7 +74,8 @@ label small { font-weight: 400; }
 .adminbar a { color: var(--bar-ink); text-decoration: none; }
 .adminbar a:hover { color: #fff; }
 .adminbar select { padding: 3px 6px; color: var(--bar-ink); background: var(--bar-2); border-color: #3a4358; }
-.logo { color: #fff; }
+.logo { display: flex; align-items: center; gap: 8px; color: #fff; }
+.logo img { width: 22px; height: 22px; }
 .barlink { background: none; border: 0; padding: 0; color: var(--bar-ink); font-weight: 400; }
 .barlink:hover { color: #fff; }
 .sidemenu { background: var(--bar-2); padding: 8px 0; }

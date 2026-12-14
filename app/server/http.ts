@@ -4,6 +4,7 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 as Result } from "aws-lambda";
 import { handleApi } from "./api";
+import { LOGO_DATA_URI } from "../shared/logo";
 import { env } from "./aws";
 import type { Presign } from "./media";
 import { HttpError } from "./validate";
@@ -47,7 +48,8 @@ function shell(): Result {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex">
-<title>LambdaHost Admin</title>
+<title>CirrusPage Admin</title>
+<link rel="icon" type="image/svg+xml" href="${LOGO_DATA_URI}">
 <link rel="stylesheet" href="${ASSET_PREFIX}${manifest.css}">
 </head>
 <body>

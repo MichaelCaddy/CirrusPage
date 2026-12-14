@@ -25,7 +25,7 @@ import * as store from "./store";
 import { HttpError, str } from "./validate";
 
 /** Certificates carry the instance's name, and IAM only lets the instance manage its own (template.yaml). */
-export const CERTIFICATE_TAG = "lambdahost:instance";
+export const CERTIFICATE_TAG = "cirruspage:instance";
 
 // Matches the ViewerCertificate in template.yaml, so a later deploy changes nothing.
 const VIEWER_CERTIFICATE = { SSLSupportMethod: "sni-only", MinimumProtocolVersion: "TLSv1.2_2021" } as const;
@@ -310,7 +310,7 @@ export async function removeDomain(): Promise<DomainInfo> {
   if (live.certificateArn === certificateArn || live.aliases.some((a) => names.includes(a))) {
     const others = live.aliases.filter((a) => !names.includes(a));
     // Other names would be left without a certificate. Only possible if someone edited the distribution by hand.
-    if (others.length) throw new HttpError(409, `The website also answers to ${others.join(", ")}, which were added outside LambdaHost. Remove those first.`);
+    if (others.length) throw new HttpError(409, `The website also answers to ${others.join(", ")}, which were added outside CirrusPage. Remove those first.`);
     await setAliases([]);
   }
   await store.putDomainRecord({ retiredCertificates: [...(record.retiredCertificates ?? []), certificateArn] });

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { LOGO_DATA_URI } from "../shared/logo";
 import type { Site, UserRole } from "../shared/types";
 import { api, errorMessage, session } from "./api";
 import { navigate, useRoute } from "./router";
@@ -76,7 +77,7 @@ function Admin({ onSignOut }: { onSignOut: () => void }) {
   return (
     <div className="admin">
       <header className="adminbar">
-        <strong className="logo">λ LambdaHost</strong>
+        <strong className="logo"><img src={LOGO_DATA_URI} alt="" /> CirrusPage</strong>
         {site && <span>{site.name}</span>}
         {site && <a href={"/"} target="_blank" rel="noreferrer">Visit site ↗</a>}
         <span className="spacer" />

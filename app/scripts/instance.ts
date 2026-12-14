@@ -1,4 +1,4 @@
-// Names and settings of one LambdaHost instance. Each instance is its own CloudFormation stack,
+// Names and settings of one CirrusPage instance. Each instance is its own CloudFormation stack,
 // and everything it owns is named after it (see template.yaml), so several can share an account.
 // Optional settings live in instances/<name>.json at the repository root, for example:
 //   { "region": "ap-southeast-2", "domainName": "mysite.mydomain.com",
@@ -42,7 +42,7 @@ export function loadInstance(name: string | undefined, usage: string): Instance 
   }
   const configFile = join(ROOT, "instances", `${name}.json`);
   const config: InstanceConfig = existsSync(configFile) ? JSON.parse(readFileSync(configFile, "utf8")) : {};
-  const prefix = `lambdahost-${name}`;
+  const prefix = `cirruspage-${name}`;
   return {
     name,
     region: config.region ?? DEFAULT_REGION,
@@ -51,8 +51,8 @@ export function loadInstance(name: string | undefined, usage: string): Instance 
     stackName: prefix,
     usersTable: `${prefix}-users`,
     contentTable: `${prefix}-content`,
-    jwtParam: `/lambdahost/${name}/jwt-secret`,
-    distributionParam: `/lambdahost/${name}/distribution-id`,
+    jwtParam: `/cirruspage/${name}/jwt-secret`,
+    distributionParam: `/cirruspage/${name}/distribution-id`,
   };
 }
 

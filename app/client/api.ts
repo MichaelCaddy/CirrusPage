@@ -3,8 +3,8 @@ import type { SiteStyle } from "../shared/style";
 import { MAX_UPLOAD_BYTES, mediaKind, type BulkAction, type DomainInfo, type MediaItem, type MenuItem, type Page, type Revision, type Site, type UserRole, type UserSummary } from "../shared/types";
 
 const BASE = "/admin/api";
-const TOKEN_KEY = "lambdahost_token";
-const EMAIL_KEY = "lambdahost_email";
+const TOKEN_KEY = "cirruspage_token";
+const EMAIL_KEY = "cirruspage_email";
 
 // sessionStorage: signing out is automatic when the tab closes.
 export const session = {

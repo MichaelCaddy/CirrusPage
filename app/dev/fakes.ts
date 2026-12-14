@@ -196,7 +196,7 @@ const newDistribution = () => ({
   etag: 1,
   deployedAt: 0,
   config: {
-    Comment: "LambdaHost local",
+    Comment: "CirrusPage local",
     Enabled: true,
     Aliases: { Quantity: 0, Items: [] as string[] },
     ViewerCertificate: { CloudFrontDefaultCertificate: true } as Record<string, any>,
@@ -242,7 +242,7 @@ export const takenHostnames = new Set<string>();
 };
 
 export function addUser(email: string, passwordHash: string, role?: "admin" | "editor") {
-  table("LambdaHostUsers").set(email, { email, passwordHash, ...(role && { role }) });
+  table("CirrusPageUsers").set(email, { email, passwordHash, ...(role && { role }) });
 }
 
 export function resetFakes() {

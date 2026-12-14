@@ -1,5 +1,5 @@
 // Usage: npm run deploy -- <instance>
-// Builds the app and creates or updates one instance as the stack lambdahost-<instance>.
+// Builds the app and creates or updates one instance as the stack cirruspage-<instance>.
 // Optional settings such as a custom domain come from instances/<instance>.json (see instance.ts).
 // Uses your AWS credentials and needs the AWS SAM CLI.
 import { spawnSync } from "node:child_process";
@@ -94,7 +94,7 @@ run("sam", [
   "--capabilities", "CAPABILITY_IAM",
   "--no-confirm-changeset",
   "--no-fail-on-empty-changeset",
-  "--tags", `lambdahost:instance=${instance.name}`,
+  "--tags", `cirruspage:instance=${instance.name}`,
   "--parameter-overrides", ...Object.entries(parameters).map(([key, value]) => `${key}="${value}"`),
 ]);
 
