@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { MAX_MENU_ITEMS, type MenuItem, type MenuLink, type Page, type Site } from "../../shared/types";
 import { autoNav } from "../../shared/render";
+import { MAX_SOCIAL_LINKS, SOCIAL_NETWORKS, socialIcon, type SocialLink, type SocialNetwork } from "../../shared/social";
 import { api, errorMessage } from "../api";
 import { FormatButtons, GrowingText } from "../blocks/BlockCanvas";
 import { MediaPicker } from "./MediaLibrary";
@@ -13,6 +14,7 @@ export function Settings({ site, onSaved }: { site: Site; onSaved: (s: Site) => 
   });
   // null means "list every published page automatically".
   const [menu, setMenu] = useState<MenuItem[] | null>(site.menu ?? null);
+  const [social, setSocial] = useState<SocialLink[]>(site.social ?? []);
   const [pages, setPages] = useState<Page[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
@@ -34,7 +36,9 @@ export function Settings({ site, onSaved }: { site: Site; onSaved: (s: Site) => 
     setBusy(true);
     setMessage(null);
     try {
-      onSaved(await api.updateSite({ ...form, menu }));
+      const saved = await api.updateSite({ ...form, menu, social });
+      setSocial(saved.social ?? []); // shows email addresses as the server stored them
+      onSaved(saved);
       setMessage({ text: "Settings saved. All pages have been republished." });
     } catch (err) {
       setMessage({ text: errorMessage(err, "Save failed"), error: true });
@@ -65,6 +69,7 @@ export function Settings({ site, onSaved }: { site: Site; onSaved: (s: Site) => 
           <small className="muted">Colours, fonts and layout are on the <a href="#/design">Design</a> page.</small>
         </fieldset>
         <MenuEditor site={site} menu={menu} pages={pages} onChange={setMenu} />
+        <SocialEditor links={social} onChange={setSocial} />
         {message && <p role="status" className={`notice ${message.error ? "error" : "success"}`}>{message.text}</p>}
         <div><button className="primary" disabled={busy}>{busy ? "Publishing…" : "Save changes"}</button></div>
       </form>
@@ -73,6 +78,68 @@ export function Settings({ site, onSaved }: { site: Site; onSaved: (s: Site) => 
 }
 
 const newId = () => crypto.randomUUID();
+
+/** Email links are stored as mailto:, but editors type and see a plain address. */
+const shownUrl = (link: SocialLink) => (link.network === "email" ? link.url.replace(/^mailto:/i, "") : link.url);
+
+function SocialEditor({ links, onChange }: { links: SocialLink[]; onChange: (links: SocialLink[]) => void }) {
+  const setLink = (i: number, changes: Partial<SocialLink>) => onChange(links.map((l, j) => (j === i ? { ...l, ...changes } : l)));
+  const swap = (i: number, j: number) => {
+    const next = [...links];
+    [next[i], next[j]] = [next[j], next[i]];
+    onChange(next);
+  };
+  // Suggests the first network not used yet.
+  const unused = (Object.keys(SOCIAL_NETWORKS) as SocialNetwork[]).find((n) => !links.some((l) => l.network === n)) ?? "website";
+
+  return (
+    <fieldset className="panel stack">
+      <legend>Social media links</legend>
+      <p className="muted">These show as icons in the top right corner of every page, in this order.</p>
+      {links.length > 0 && (
+        <ol className="menulist">
+          {links.map((link, i) => {
+            const network = SOCIAL_NETWORKS[link.network];
+            return (
+              <li key={i}>
+                <div className="menuitem" role="group" aria-label={`Social link ${i + 1}`}>
+                  <span className="socialpreview" dangerouslySetInnerHTML={{ __html: socialIcon(link.network) }} />
+                  <div className="menufields">
+                    <label>Network
+                      <select value={link.network} onChange={(e) => setLink(i, { network: e.target.value as SocialNetwork })}>
+                        {Object.entries(SOCIAL_NETWORKS).map(([id, n]) => <option key={id} value={id}>{n.label}</option>)}
+                      </select>
+                    </label>
+                    <label>{link.network === "email" ? "Email address" : "Web address"}
+                      <input
+                        type={link.network === "email" ? "email" : "url"}
+                        value={shownUrl(link)}
+                        onChange={(e) => setLink(i, { url: e.target.value })}
+                        placeholder={network.placeholder}
+                        maxLength={500}
+                        required
+                      />
+                    </label>
+                  </div>
+                  <div className="menuactions">
+                    <button type="button" aria-label="Move up" disabled={i === 0} onClick={() => swap(i, i - 1)}>↑</button>
+                    <button type="button" aria-label="Move down" disabled={i === links.length - 1} onClick={() => swap(i, i + 1)}>↓</button>
+                    <button type="button" className="danger" aria-label="Remove link" onClick={() => onChange(links.filter((_, j) => j !== i))}>✕</button>
+                  </div>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+      <div>
+        <button type="button" disabled={links.length >= MAX_SOCIAL_LINKS} onClick={() => onChange([...links, { network: unused, url: "" }])}>
+          Add social link
+        </button>
+      </div>
+    </fieldset>
+  );
+}
 
 function MenuEditor({ site, menu, pages, onChange }: {
   site: Site;

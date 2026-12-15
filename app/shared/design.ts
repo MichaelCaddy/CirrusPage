@@ -105,6 +105,12 @@ export function resolveDesign(d?: Partial<Design> | null): Design {
 const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 export const rgba = (hex: string, alpha: number) => `rgba(${rgb(hex).join(",")},${alpha})`;
 
+/** `hex` at `alpha` opacity over `under`, as a solid #rrggbb (what rgba() looks like on that background). */
+export const mix = (hex: string, under: string, alpha: number): string => {
+  const [a, b] = [rgb(hex), rgb(under)];
+  return `#${a.map((v, i) => Math.round(v * alpha + b[i] * (1 - alpha)).toString(16).padStart(2, "0")).join("")}`;
+};
+
 /** WCAG contrast ratio between two colours, 1 (none) to 21 (black on white). */
 export function contrast(a: string, b: string): number {
   const lum = (hex: string) => {

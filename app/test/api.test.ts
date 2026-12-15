@@ -555,6 +555,78 @@ describe("table block", () => {
   });
 });
 
+describe("block alignment", () => {
+  it("centres or right-aligns a block's content, and leaves left-aligned blocks as they were", async () => {
+    const page = await newPage({
+      title: "Aligned",
+      status: "published",
+      blocks: [
+        { id: "1", type: "heading", text: "Centred", level: 2, align: "center" },
+        { id: "2", type: "button", label: "Go", url: "/x", align: "right" },
+        { id: "3", type: "paragraph", text: "Plain", align: "left" },
+        { id: "4", type: "paragraph", text: "Junk", align: "justify<script>" },
+        { id: "5", type: "divider", align: "center" },
+        { id: "6", type: "cover", heading: "Banner", text: "", buttonLabel: "", buttonUrl: "", image: "", height: "small", align: "right" },
+      ],
+    });
+    expect(page.blocks.map((b: any) => b.align)).toEqual(["center", "right", undefined, undefined, undefined, "right"]);
+
+    const out = live("aligned")!;
+    expect(out).toContain('<div class="al-center"><h2>Centred</h2></div>');
+    expect(out).toContain('<div class="al-right"><p><a class="btn" href="/x">Go</a></p></div>');
+    expect(out).toContain("\n<p>Plain</p>\n");
+    expect(out).toContain("\n<hr>\n");
+    expect(out).toContain('<section class="cover cover-small cover-right">');
+    expect(out).toContain("\n<p>Junk</p>\n");
+    expect(out).not.toContain("al-justify");
+  });
+
+  it("puts an aligned block inside its background picture", async () => {
+    await newPage({
+      title: "Bg",
+      status: "published",
+      blocks: [{ type: "paragraph", text: "Hi", align: "center", background: { image: "media/a.png", tint: "dark" } }],
+    });
+    expect(live("bg")).toContain('<div class="bgblock bg-dark" style="background-image:url(&quot;/media/a.png&quot;)">\n<div class="al-center"><p>Hi</p></div>\n</div>');
+  });
+});
+
+describe("FAQ block", () => {
+  it("publishes each question as an expandable heading over its answer", async () => {
+    const page = await newPage({
+      title: "Help",
+      status: "published",
+      blocks: [{
+        id: "f",
+        type: "faq",
+        items: [
+          { question: "Do you <b>deliver</b>?\nAnywhere?", answer: "Yes, **free** over $50.\n\nSee [rates](/shipping/) or [x](javascript:void)." },
+          { question: "", answer: "An answer without a question is left out" },
+          { question: "Can I return items?", answer: "" },
+        ],
+      }],
+    });
+    const block = page.blocks[0] as Extract<Block, { type: "faq" }>;
+    expect(block.items[0].question).toBe("Do you <b>deliver</b>? Anywhere?");
+
+    const out = live("help")!;
+    expect(out).toContain('<div class="faq"><details><summary>Do you &lt;b&gt;deliver&lt;/b&gt;? Anywhere?</summary><div class="answer"><p>Yes, <strong>free</strong> over $50.</p>');
+    expect(out).toContain('<p>See <a href="/shipping/">rates</a> or <a href="#">x</a>.</p></div></details>');
+    expect(out).toContain("<details><summary>Can I return items?</summary>");
+    expect(out.match(/<details>/g)).toHaveLength(2);
+    expect(out).not.toContain("left out");
+    expect(out).not.toContain("javascript:");
+    expect(out).not.toMatch(/<script/i);
+  });
+
+  it("leaves out an FAQ with no questions and limits how many it holds", async () => {
+    await newPage({ title: "Empty", status: "published", blocks: [{ type: "faq", items: [{ question: " ", answer: "x" }] }] });
+    expect(live("empty")).not.toContain('class="faq"');
+    const items = Array.from({ length: 51 }, (_, i) => ({ question: `Q${i}`, answer: "" }));
+    expect((await call("POST", pagePath(), { title: "Many", blocks: [{ type: "faq", items }] }, token)).status).toBe(400);
+  });
+});
+
 describe("carousel block", () => {
   it("publishes a sliding carousel timed by its interval", async () => {
     const page = await newPage({
@@ -622,6 +694,49 @@ describe("site settings", () => {
       expect(out).toMatch(/header\{[^}]*border-top:4px solid #ff0000/);
       expect(out).toMatch(/\.brand\{[^}]*color:#ff0000/);
     }
+  });
+});
+
+describe("social links", () => {
+  const setSocial = (social: unknown) => call("PUT", "/site", { social }, token);
+
+  it("shows each link as an icon in the top right of every page's header", async () => {
+    await newPage({ title: "About", status: "published" });
+    const res = await setSocial([
+      { network: "instagram", url: " https://instagram.com/acme " },
+      { network: "email", url: "hello@acme.test" },
+    ]);
+    expect(res.status).toBe(200);
+    expect(res.data.social).toEqual([
+      { network: "instagram", url: "https://instagram.com/acme" },
+      { network: "email", url: "mailto:hello@acme.test" },
+    ]);
+    for (const out of [html("index.html")!, live("about")!]) {
+      const header = out.slice(out.indexOf("<header>"), out.indexOf("</header>"));
+      expect(header).toMatch(/^<header>\n<div class="social"><a href="https:\/\/instagram.com\/acme" target="_blank" rel="noopener me" aria-label="Instagram" title="Instagram"><svg /);
+      expect(header).toContain('<a href="mailto:hello@acme.test" aria-label="Email" title="Email"><svg ');
+      expect(header.match(/<svg /g)).toHaveLength(2);
+    }
+  });
+
+  it("rejects unknown networks and addresses that aren't links", async () => {
+    expect((await setSocial([{ network: "myspace", url: "https://myspace.com/a" }])).status).toBe(400);
+    for (const url of ["javascript:alert(1)", "facebook.com/acme", "", "https://x\"onmouseover=alert(1)"]) {
+      const res = await setSocial([{ network: "facebook", url }]);
+      expect(res.status).toBe(400);
+    }
+    expect((await setSocial([{ network: "email", url: "not an email" }])).status).toBe(400);
+    const many = Array.from({ length: 13 }, () => ({ network: "website", url: "https://a.test" }));
+    expect((await setSocial(many)).status).toBe(400);
+    expect(html("index.html") ?? "").not.toContain('class="social"');
+  });
+
+  it("removes the icons when the list is emptied, and keeps them when other settings change", async () => {
+    await setSocial([{ network: "youtube", url: "https://youtube.com/@acme" }]);
+    expect((await call("PUT", "/site", { tagline: "New" }, token)).data.social).toHaveLength(1);
+    expect(html("index.html")).toContain('aria-label="YouTube"');
+    expect((await setSocial([])).data.social).toBeUndefined();
+    expect(html("index.html")).not.toContain('class="social"');
   });
 });
 
@@ -702,6 +817,52 @@ describe("site style", () => {
     expect(out).toContain('<p style="font-family:&quot;Palatino Linotype&quot;, Palatino, &quot;Book Antiqua&quot;, serif;font-size:22px">Custom</p>');
     expect(out).toContain("<p>Default</p>"); // follows the site style
     expect(css(out)).toContain("font-family:Arial, Helvetica, sans-serif;font-size:15px");
+  });
+});
+
+describe("text colours", () => {
+  it("keeps today's colours for parts without their own", async () => {
+    await call("PUT", "/site", { accentColor: "#ff0000", style: { heading: { font: "arial", size: 30 } } }, token);
+    const out = html("index.html")!;
+    expect(out).toMatch(/body\{[^}]*color:#1f2937/);
+    expect(out).toMatch(/h1\{[^}]*color:#ff0000\}/);
+    expect(out).toMatch(/h2\{font-family:Arial, Helvetica, sans-serif;font-size:30px\}/);
+    expect(out).toMatch(/\.btn\{[^}]*color:#fff;/);
+    expect(out).toMatch(/footer\{[^}]*color:rgba\(31,41,55,0.65\)/);
+  });
+
+  it("publishes the colour chosen for each part of the page", async () => {
+    const style = {
+      siteName: { font: "system", size: 21, color: "#111111" },
+      menu: { font: "system", size: 16, color: "#222222" },
+      title: { font: "system", size: 36, color: "#333333" },
+      heading: { font: "system", size: 27, color: "#444444" },
+      subheading: { font: "system", size: 21, color: "#555555" },
+      body: { font: "georgia", size: 18, color: "#666666" },
+      quote: { font: "georgia", size: 18, color: "#777777" },
+      button: { font: "system", size: 16, color: "#888888" },
+      footer: { font: "system", size: 14, color: "#AAAAAA" },
+    };
+    const res = await call("PUT", "/site", { style }, token);
+    expect(res.data.style.footer.color).toBe("#aaaaaa");
+    const out = html("index.html")!;
+    expect(out).toMatch(/\.brand\{[^}]*color:#111111!important\}/);
+    expect(out).toMatch(/header\{[^}]*color:#222222\}/);
+    expect(out).toMatch(/h1\{[^}]*color:#333333\}/);
+    expect(out).toMatch(/h2\{[^}]*;color:#444444\}/);
+    expect(out).toMatch(/h3\{[^}]*;color:#555555\}/);
+    expect(out).toMatch(/body\{[^}]*color:#666666/);
+    expect(out).toMatch(/blockquote\{[^}]*;color:#777777\}/);
+    expect(out).toMatch(/\.btn\{[^}]*color:#888888;/);
+    expect(out).toMatch(/footer\{[^}]*color:#aaaaaa;/);
+    // Lines and captions follow the body text colour, as they did the old text colour.
+    expect(out).toContain("rgba(102,102,102,0.13)");
+  });
+
+  it("drops colours that aren't #rrggbb", async () => {
+    const res = await call("PUT", "/site", { style: { body: { font: "arial", size: 18, color: "red;}body{display:none" } } }, token);
+    expect(res.data.style.body).toEqual({ font: "arial", size: 18 });
+    expect(html("index.html")).not.toContain("red;}body");
   });
 });
 

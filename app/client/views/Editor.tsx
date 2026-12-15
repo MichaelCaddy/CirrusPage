@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { resolveDesign } from "../../shared/design";
 import { buildNav, onePageSections, renderPage } from "../../shared/render";
-import { resolveStyle, styleVars } from "../../shared/style";
+import { ownColor, resolveStyle, styleVars } from "../../shared/style";
 import type { Block, NavItem, Page, Revision, Site } from "../../shared/types";
 import { api, errorMessage } from "../api";
 import { BlockCanvas, BlockSettings, GrowingText } from "../blocks/BlockCanvas";
@@ -24,7 +24,7 @@ const canvasStyle = (site: Site) => {
   return {
     "--site-accent": site.accentColor,
     "--site-bg": d.colors.background,
-    "--site-text": d.colors.text,
+    "--site-text": ownColor(resolveStyle(site.style).body) ?? d.colors.text,
     ...styleVars(resolveStyle(site.style)),
   } as React.CSSProperties;
 };

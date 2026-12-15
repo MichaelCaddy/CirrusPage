@@ -1,5 +1,6 @@
 import { patternCss, patternSize, resolveDesign, rgba, WIDTHS, type Design } from "./design";
-import { fontCss, resolveStyle, type SiteStyle } from "./style";
+import { isSocialNetwork, SOCIAL_NETWORKS, socialIcon, socialUrl } from "./social";
+import { fontCss, ownColor, resolveStyle, type SiteStyle } from "./style";
 import { CAROUSEL_LIMITS, type Block, type CarouselSlide, type MenuItem, type MenuLink, type NavItem, type NavLink, type Page, type SiteSettings, type TableCell } from "./types";
 
 export interface RenderOptions {
@@ -173,11 +174,19 @@ function renderBlock(b: Block, o: RenderOptions): string {
       return renderCarousel(b, o);
     case "divider":
       return "<hr>";
+    case "faq": {
+      // <details> opens and closes without any script, which published pages don't have.
+      const items = b.items
+        .filter((i) => i.question.trim())
+        .map((i) => `<details><summary>${escapeHtml(i.question)}</summary><div class="answer">${multiline(i.answer)}</div></details>`);
+      return items.length ? `<div class="faq"${s}>${items.join("")}</div>` : "";
+    }
     case "cover": {
       const img = cssImage(b.image, o.base);
       const bg = img ? ` style="background-image:linear-gradient(rgba(0,0,0,.45),rgba(0,0,0,.45)),url(&quot;${escapeHtml(img)}&quot;)"` : "";
       const height = ["small", "medium", "large"].includes(b.height) ? b.height : "medium";
-      return `<section class="cover cover-${height}${b.align === "left" ? " cover-left" : ""}"${bg}><div class="coverinner">${
+      const align = b.align === "left" || b.align === "right" ? ` cover-${b.align}` : "";
+      return `<section class="cover cover-${height}${align}"${bg}><div class="coverinner">${
         b.heading ? `<h2>${escapeHtml(b.heading)}</h2>` : ""
       }${multiline(b.text)}${
         b.buttonLabel ? `<p><a class="btn" href="${escapeHtml(blockUrl(b.buttonUrl, o))}">${escapeHtml(b.buttonLabel)}</a></p>` : ""
@@ -195,12 +204,19 @@ function renderBlock(b: Block, o: RenderOptions): string {
   }
 }
 
+/** Wraps a centred or right-aligned block; left is the default and needs no wrapper. */
+function renderAligned(b: Block, o: RenderOptions): string {
+  const html = renderBlock(b, o);
+  const align = b.type !== "cover" && "align" in b ? b.align : undefined;
+  return html && (align === "center" || align === "right") ? `<div class="al-${align}">${html}</div>` : html;
+}
+
 /**
  * Puts a block on its background picture, if it has one. The tint is a layer in the stylesheet,
  * so the inline style only ever holds the (checked) image address.
  */
 function renderWithBackground(b: Block, o: RenderOptions): string {
-  const html = renderBlock(b, o);
+  const html = renderAligned(b, o);
   const bg = b.type !== "cover" && b.background ? b.background : undefined;
   const img = bg ? cssImage(bg.image, o.base) : "";
   if (!html || !img) return html;
@@ -209,7 +225,13 @@ function renderWithBackground(b: Block, o: RenderOptions): string {
 }
 
 const STYLES = (accent: string, t: SiteStyle, d: Design, base: string) => {
-  const c = d.colors;
+  // Body text and the header menu carry the design's text colours unless given their own.
+  const c = { ...d.colors, text: ownColor(t.body) ?? d.colors.text, headerText: ownColor(t.menu) ?? d.colors.headerText };
+  // Other parts only get a colour rule when they have their own; otherwise they keep their usual one.
+  const own = (role: keyof SiteStyle) => {
+    const color = ownColor(t[role]);
+    return color ? `;color:${color}` : "";
+  };
   const bgImage = cssImage(d.backgroundImage, base);
   // A background photo is softened with the page colour so text on top stays readable.
   const background = bgImage
@@ -226,10 +248,14 @@ header{display:flex;flex-wrap:wrap;gap:1rem;align-items:center;justify-content:s
 .hdr-centered nav{justify-content:center}
 .sticky header{position:sticky;top:0;z-index:20;box-shadow:0 2px 10px rgba(0,0,0,.06)}
 header a{color:inherit;text-decoration:none}
-.brand{${fontCss(t.siteName)};font-weight:700;color:${accent}!important}
+.brand{${fontCss(t.siteName)};font-weight:700;color:${ownColor(t.siteName) ?? accent}!important}
 .tag{display:block;font:400 .8rem system-ui,sans-serif;color:${c.headerText};opacity:.7}
 nav{display:flex;flex-wrap:wrap;gap:1.25rem;${fontCss(t.menu)};font-weight:500}
 nav a:hover{color:${accent}}
+.social{order:-1;display:flex;flex:1 0 100%;justify-content:flex-end;gap:.85rem;margin:-.35rem 0 -.4rem}
+.hdr-centered .social{flex:none;align-self:stretch}
+.social a{display:flex;opacity:.8}
+.social a:hover,.social a:focus-visible{opacity:1;color:${accent}}
 .hassub{position:relative}
 .hassub>a::after,.navlabel::after{content:"";display:inline-block;margin-left:.4em;vertical-align:.2em;border:.3em solid transparent;border-top-color:currentColor;border-bottom:0}
 .navlabel{cursor:default}
@@ -244,16 +270,16 @@ main{max-width:${WIDTHS[d.width].px}px;margin:0 auto;padding:2rem 1.5rem}
 .wrap{max-width:${WIDTHS[d.width].px}px;margin:0 auto}
 main a:not(.btn){color:${accent}}
 h1,h2,h3{line-height:1.25}
-h1{${fontCss(t.title)};color:${accent}}
-h2{${fontCss(t.heading)}}
-h3{${fontCss(t.subheading)}}
+h1{${fontCss(t.title)};color:${ownColor(t.title) ?? accent}}
+h2{${fontCss(t.heading)}${own("heading")}}
+h3{${fontCss(t.subheading)}${own("subheading")}}
 img{max-width:100%;height:auto;border-radius:6px}
 figure{margin:1.5rem 0}
 hr{border:0;border-top:1px solid ${line};margin:2rem 0}
-blockquote{margin:1.5rem 0;padding:.25rem 0 .25rem 1.25rem;border-left:4px solid ${accent};${fontCss(t.quote)}}
+blockquote{margin:1.5rem 0;padding:.25rem 0 .25rem 1.25rem;border-left:4px solid ${accent};${fontCss(t.quote)}${own("quote")}}
 blockquote p{margin:0;font-style:italic}
 cite{display:block;margin-top:.5rem;font:.85rem system-ui,sans-serif;color:${muted}}
-.btn{display:inline-block;padding:.65rem 1.4rem;background:${accent};color:#fff;border-radius:6px;text-decoration:none;${fontCss(t.button)};font-weight:600}
+.btn{display:inline-block;padding:.65rem 1.4rem;background:${accent};color:${ownColor(t.button) ?? "#fff"};border-radius:6px;text-decoration:none;${fontCss(t.button)};font-weight:600}
 .btn:hover{filter:brightness(1.1)}
 .table{display:grid;gap:1.5rem;margin:1.5rem 0;align-items:start}
 .cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -267,6 +293,7 @@ cite{display:block;margin-top:.5rem;font:.85rem system-ui,sans-serif;color:${mut
 .cover{display:flex;align-items:center;justify-content:center;margin:1.5rem calc(50% - 50vw);padding:3rem 1.5rem;color:#fff;text-align:center;background-color:${accent};background-image:linear-gradient(135deg,rgba(255,255,255,.1),rgba(0,0,0,.4));background-size:cover;background-position:center}
 .cover-small{min-height:240px}.cover-medium{min-height:380px}.cover-large{min-height:72vh}
 .cover-left{justify-content:flex-start;text-align:left}
+.cover-right{justify-content:flex-end;text-align:right}
 .coverinner{width:100%;max-width:${WIDTHS[d.width].px}px}
 .cover h2{margin:0 0 .5rem;font-size:clamp(2rem,5vw,3.25rem);color:#fff}
 .cover p{font-size:1.15em;margin:.5rem 0 0}
@@ -283,9 +310,28 @@ main>.cover:last-child{margin-bottom:-2rem}
 .bgblock>:first-child{margin-top:0}
 .bgblock>:last-child{margin-bottom:0}
 .bg-dark a:not(.btn),.bg-dark cite{color:#fff}
-.bg-dark h1,.bg-dark h2,.bg-dark h3{color:#fff}
+.bg-dark h1,.bg-dark h2,.bg-dark h3,.bg-dark blockquote{color:#fff}
 .bg-dark hr{border-top-color:rgba(255,255,255,.5)}
 .bg-dark .bordered .cell{color:${c.text}}
+.faq{margin:1.5rem 0;border-top:1px solid ${line}}
+.faq details{border-bottom:1px solid ${line}}
+.faq summary{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:1rem 0;cursor:pointer;font-weight:600;list-style:none}
+.faq summary::-webkit-details-marker{display:none}
+.faq summary::after{content:"+";flex:none;font:400 1.6em/1 system-ui,sans-serif;color:${accent};transition:transform .2s}
+.faq details[open]>summary::after{transform:rotate(45deg)}
+.faq summary:hover{color:${accent}}
+.faq .answer{padding-bottom:1rem}
+.faq .answer>:first-child{margin-top:0}
+.faq .answer>:last-child{margin-bottom:0}
+.bg-dark .faq,.bg-dark .faq details{border-color:rgba(255,255,255,.5)}
+.bg-dark .faq summary:hover,.bg-dark .faq summary::after{color:#fff}
+@media(prefers-reduced-motion:reduce){.faq summary::after{transition:none}}
+.al-center{text-align:center}
+.al-right{text-align:right}
+.al-center ul,.al-center ol,.al-right ul,.al-right ol{padding-left:0;list-style-position:inside}
+.al-center .cell img{margin-inline:auto}
+.al-right .cell img{margin-left:auto}
+.al-right blockquote{padding:.25rem 1.25rem .25rem 0;border-left:0;border-right:4px solid ${accent}}
 .carousel{position:relative;overflow:hidden;margin:1.5rem 0;aspect-ratio:16/9;border-radius:6px;background:${line}}
 .carousel .track{display:flex;height:100%;animation-timing-function:ease-in-out;animation-iteration-count:infinite}
 .carousel .slide{flex:0 0 100%;height:100%}
@@ -293,7 +339,7 @@ main>.cover:last-child{margin-bottom:-2rem}
 .carousel:hover .track{animation-play-state:paused}
 @media(prefers-reduced-motion:reduce){.carousel .track{animation:none!important}}
 @media(max-width:600px){.table{grid-template-columns:1fr}.bgblock{padding:2rem 1.25rem}}
-footer{padding:2rem 1.5rem;text-align:center;color:${muted};${fontCss(t.footer)};border-top:1px solid ${line}}
+footer{padding:2rem 1.5rem;text-align:center;color:${ownColor(t.footer) ?? muted};${fontCss(t.footer)};border-top:1px solid ${line}}
 footer p{margin:.35rem 0}
 footer a{color:${accent}}
 `;
@@ -331,6 +377,15 @@ export function renderPage(
       return `<div class="hassub">${top}<div class="sub">${n.children.map(link).join("")}</div></div>`;
     })
     .join("");
+  // Social links are checked again here, so a stored address that slipped through is never published.
+  const socialLinks = (site.social ?? []).flatMap((s) => {
+    const url = isSocialNetwork(s?.network) && typeof s.url === "string" ? socialUrl(s.network, s.url) : null;
+    if (!url) return [];
+    const label = SOCIAL_NETWORKS[s.network].label;
+    const target = url.startsWith("mailto:") ? "" : ' target="_blank" rel="noopener me"';
+    return [`<a href="${escapeHtml(opts.preview ? "#" : url)}"${target} aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}">${socialIcon(s.network)}</a>`];
+  });
+  const socialHtml = socialLinks.length ? `\n<div class="social">${socialLinks.join("")}</div>` : "";
   const blockOpts: RenderOptions = { ...opts, pageHref: href };
   const blocks = (p: Pick<Page, "blocks">) => p.blocks.map((b) => renderWithBackground(b, blockOpts)).join("\n");
 
@@ -363,7 +418,7 @@ export function renderPage(
 <style>${STYLES(accent, resolveStyle(site.style), design, opts.base)}${carousels}</style>
 </head>
 <body class="${bodyClass}" id="top">
-<header>
+<header>${socialHtml}
 <a class="brand" href="${escapeHtml(href("home"))}">${escapeHtml(site.name)}${
     site.tagline ? `<span class="tag">${escapeHtml(site.tagline)}</span>` : ""
   }</a>

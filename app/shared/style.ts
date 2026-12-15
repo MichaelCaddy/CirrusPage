@@ -1,4 +1,6 @@
-// Site typography: the fonts editors can choose and the default size for each part of a page.
+// Site typography: the fonts editors can choose and the default size and colour for each part of a page.
+import { mix, type DesignColors } from "./design";
+
 // Web-safe font stacks only, so published pages load no font files and stay fast and free to serve.
 
 export const FONTS = {
@@ -20,6 +22,11 @@ export interface FontSetting {
   size: number; // px
 }
 
+/** How one part of every page looks. Without a colour of its own it uses that part's default (see roleColors). */
+export interface RoleStyle extends FontSetting {
+  color?: string; // #rrggbb
+}
+
 /** The parts of a page whose font can be set for the whole site. */
 export const TEXT_ROLES = {
   siteName: "Site name",
@@ -34,7 +41,7 @@ export const TEXT_ROLES = {
 } as const;
 
 export type TextRole = keyof typeof TEXT_ROLES;
-export type SiteStyle = Record<TextRole, FontSetting>;
+export type SiteStyle = Record<TextRole, RoleStyle>;
 
 /** Matches the look sites had before styles were configurable. */
 export const DEFAULT_STYLE: SiteStyle = {
@@ -75,11 +82,43 @@ export const fontCss = (f: FontSetting): string => {
   return `font-family:${family};font-size:${size}`;
 };
 
-/** CSS custom properties (--font-<role> / --size-<role>) that let the editor canvas match the site style. */
+/** A part's own colour, or undefined when it uses the default. */
+export const ownColor = (s: RoleStyle | undefined): string | undefined =>
+  typeof s?.color === "string" && /^#[0-9a-f]{6}$/i.test(s.color) ? s.color : undefined;
+
+/**
+ * The colour every part of the page shows in. Parts without their own colour follow the
+ * design: body text and the header menu use its text colours (kept from before text colours
+ * moved here), headings and quotes follow the body text, the site name and page title use the
+ * accent colour, buttons are white on the accent and the footer is a softened body colour.
+ */
+export function roleColors(style: SiteStyle, colors: DesignColors, accent: string): Record<TextRole, string> {
+  const body = ownColor(style.body) ?? colors.text;
+  const defaults: Record<TextRole, string> = {
+    siteName: accent,
+    menu: colors.headerText,
+    title: accent,
+    heading: body,
+    subheading: body,
+    body,
+    quote: body,
+    button: "#ffffff",
+    footer: mix(body, colors.background, 0.65),
+  };
+  return Object.fromEntries(
+    (Object.keys(defaults) as TextRole[]).map((role) => [role, ownColor(style[role]) ?? defaults[role]])
+  ) as Record<TextRole, string>;
+}
+
+/**
+ * CSS custom properties that let the editor canvas match the site style: --font-<role> and
+ * --size-<role> for every part, and --color-<role> for parts with a colour of their own.
+ */
 export const styleVars = (style: SiteStyle): Record<string, string> =>
   Object.fromEntries(
     (Object.keys(style) as TextRole[]).flatMap((role) => {
       const { family, size } = fontParts(style[role]);
-      return [[`--font-${role}`, family], [`--size-${role}`, size]];
+      const color = ownColor(style[role]);
+      return [[`--font-${role}`, family], [`--size-${role}`, size], ...(color ? [[`--color-${role}`, color]] : [])];
     })
   );

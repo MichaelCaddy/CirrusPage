@@ -1,6 +1,7 @@
 // Shared by the server (publishing) and the client (editor + live preview).
 // Keep this folder free of Node and browser APIs.
 import type { Design } from "./design";
+import type { SocialLink } from "./social";
 import type { FontSetting, SiteStyle } from "./style";
 
 /** One cell of a table block. Either part can be blank; both show image above text. */
@@ -21,6 +22,15 @@ export interface CarouselSlide {
 
 /** Limits for carousel blocks, shared by the editor and the server. Intervals are in seconds. */
 export const CAROUSEL_LIMITS = { maxSlides: 12, minInterval: 1, maxInterval: 60, defaultInterval: 5 } as const;
+
+/** One question and its answer in an FAQ block. */
+export interface FaqItem {
+  question: string; // plain text, shown as the clickable heading
+  answer: string; // supports the inline **bold**, *italic* and [link](url) syntax; blank lines start new paragraphs
+}
+
+/** Limits for FAQ blocks, shared by the editor and the server. */
+export const FAQ_LIMITS = { maxItems: 50, maxQuestion: 300, maxAnswer: 5000 } as const;
 
 /**
  * Text blocks can carry their own font. When set it holds both the font and the size, so
@@ -43,18 +53,26 @@ export type BackgroundTint = "dark" | "light" | "none";
 /** Every block except the cover banner, which has its own background picture, can carry one. */
 type Bg = { background?: BlockBackground };
 
+/** Where a block's content sits across the page. */
+export type ContentAlign = "left" | "center" | "right";
+
+/** Blocks whose content can be aligned. Left is the default and isn't stored. */
+type Aligned = { align?: ContentAlign };
+
 export type Block =
-  | ({ id: string; type: "heading"; text: string; level: 2 | 3 } & Styled & Bg)
-  | ({ id: string; type: "paragraph"; text: string } & Styled & Bg)
-  | ({ id: string; type: "image"; src: string; alt: string } & Bg)
+  | ({ id: string; type: "heading"; text: string; level: 2 | 3 } & Styled & Bg & Aligned)
+  | ({ id: string; type: "paragraph"; text: string } & Styled & Bg & Aligned)
+  | ({ id: string; type: "image"; src: string; alt: string } & Bg & Aligned)
   // Slides through its pictures one after another, pausing `interval` seconds on each.
   | ({ id: string; type: "carousel"; slides: CarouselSlide[]; interval: number } & Bg)
-  | ({ id: string; type: "button"; label: string; url: string } & Styled & Bg)
-  | ({ id: string; type: "list"; ordered: boolean; items: string[] } & Styled & Bg)
-  | ({ id: string; type: "quote"; text: string; cite: string } & Styled & Bg)
+  | ({ id: string; type: "button"; label: string; url: string } & Styled & Bg & Aligned)
+  | ({ id: string; type: "list"; ordered: boolean; items: string[] } & Styled & Bg & Aligned)
+  | ({ id: string; type: "quote"; text: string; cite: string } & Styled & Bg & Aligned)
   | ({ id: string; type: "divider" } & Bg)
+  // Questions that each expand to show their answer when clicked.
+  | ({ id: string; type: "faq"; items: FaqItem[] } & Styled & Bg & Aligned)
   // Lays images and text out side by side. Every row has exactly `columns` cells.
-  | ({ id: string; type: "table"; columns: number; borders: boolean; rows: TableCell[][] } & Styled & Bg)
+  | ({ id: string; type: "table"; columns: number; borders: boolean; rows: TableCell[][] } & Styled & Bg & Aligned)
   // A full-width banner with a background picture (or the accent colour), big heading and a button.
   | {
       id: string;
@@ -65,7 +83,7 @@ export type Block =
       buttonUrl: string;
       image: string;
       height: CoverHeight;
-      align: "center" | "left";
+      align: ContentAlign;
     };
 
 export type CoverHeight = "small" | "medium" | "large";
@@ -98,6 +116,8 @@ export interface SiteSettings {
   footerText: string;
   /** Custom header menu shared by every page. When unset, all published pages are listed automatically. */
   menu?: MenuItem[];
+  /** Icons linking to the site's social media, shown in the top right of every page. */
+  social?: SocialLink[];
   /** Fonts and sizes for each part of every page. When unset (or for parts it omits), defaults apply. */
   style?: Partial<SiteStyle>;
   /** Layout, colours and background. When unset (or for parts it omits), defaults apply. */

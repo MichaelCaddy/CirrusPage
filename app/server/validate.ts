@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { resolveDesign, type Design } from "../shared/design";
 import { carouselInterval, SAFE_LINK } from "../shared/render";
-import { clampSize, DEFAULT_STYLE, isFontId, type FontSetting, type SiteStyle, type TextRole } from "../shared/style";
-import { CAROUSEL_LIMITS, MAX_MENU_ITEMS, TABLE_LIMITS, type Block, type BlockBackground, type CarouselSlide, type TableCell, type MenuItem, type MenuLink, type Page, type SiteSettings } from "../shared/types";
+import { isSocialNetwork, MAX_SOCIAL_LINKS, SOCIAL_NETWORKS, socialUrl, type SocialLink } from "../shared/social";
+import { clampSize, DEFAULT_STYLE, isFontId, ownColor, type FontSetting, type RoleStyle, type SiteStyle, type TextRole } from "../shared/style";
+import { CAROUSEL_LIMITS, FAQ_LIMITS, MAX_MENU_ITEMS, TABLE_LIMITS, type Block, type BlockBackground, type CarouselSlide, type FaqItem, type TableCell, type MenuItem, type MenuLink, type Page, type SiteSettings } from "../shared/types";
 
 export class HttpError extends Error {
   constructor(public status: number, message: string) {
@@ -27,6 +28,7 @@ export function sanitizeSettings(body: any, current: SiteSettings): SiteSettings
     accentColor: /^#[0-9a-f]{6}$/i.test(color) ? color : current.accentColor,
     footerText: body?.footerText === undefined ? current.footerText : str(body.footerText, 1000),
     menu: body?.menu === undefined ? current.menu : sanitizeMenu(body.menu),
+    social: body?.social === undefined ? current.social : sanitizeSocial(body.social),
     style: body?.style === undefined ? current.style : sanitizeStyle(body.style),
     design: body?.design === undefined ? current.design : sanitizeDesign(body.design),
   };
@@ -58,7 +60,10 @@ export function sanitizeStyle(v: unknown): Partial<SiteStyle> | undefined {
   const style: Partial<SiteStyle> = {};
   for (const role of Object.keys(DEFAULT_STYLE) as TextRole[]) {
     const raw = (v as any)[role];
-    if (raw !== undefined) style[role] = sanitizeFont(raw, DEFAULT_STYLE[role]);
+    if (raw === undefined) continue;
+    const color = ownColor(raw);
+    const part: RoleStyle = sanitizeFont(raw, DEFAULT_STYLE[role]);
+    style[role] = color ? { ...part, color: color.toLowerCase() } : part;
   }
   return style;
 }
@@ -76,6 +81,35 @@ const blockBackground = (raw: any): { background?: BlockBackground } => {
   const tint = raw.background.tint;
   return { background: { image, tint: tint === "light" || tint === "none" ? tint : "dark" } };
 };
+
+/** Blocks that fill the page's width have nothing to align. */
+const ALIGNABLE = new Set<string>(["heading", "paragraph", "image", "button", "list", "quote", "table", "faq"]);
+
+/** A block's alignment, kept only when it isn't the default (left). */
+const blockAlign = (raw: any): { align?: "center" | "right" } =>
+  raw?.align === "center" || raw?.align === "right" ? { align: raw.align } : {};
+
+/** null or an empty list removes every social link. */
+export function sanitizeSocial(v: unknown): SocialLink[] | undefined {
+  if (v === null) return undefined;
+  if (!Array.isArray(v)) throw new HttpError(400, "social must be a list");
+  if (v.length > MAX_SOCIAL_LINKS) throw new HttpError(400, `You can add at most ${MAX_SOCIAL_LINKS} social links`);
+  const links = v.map((raw: any): SocialLink => {
+    const network: unknown = raw?.network;
+    if (!isSocialNetwork(network)) throw new HttpError(400, "Unknown social network");
+    const label = SOCIAL_NETWORKS[network].label;
+    const value = str(raw.url, 500);
+    if (!value.trim()) throw new HttpError(400, `Enter an address for the ${label} link, or remove it`);
+    const url = socialUrl(network, value);
+    if (!url) {
+      throw new HttpError(400, network === "email"
+        ? `"${value.trim()}" isn't a valid email address`
+        : `"${value.trim()}" isn't a valid ${label} address. Copy it from your browser, starting with https://`);
+    }
+    return { network, url };
+  });
+  return links.length ? links : undefined;
+}
 
 /** null switches the site back to the automatic menu. */
 export function sanitizeMenu(v: unknown): MenuItem[] | undefined {
@@ -118,7 +152,8 @@ export function sanitizeBlocks(v: unknown): Block[] {
   if (v.length > 200) throw new HttpError(400, "A page can have at most 200 blocks");
   return v.map((raw: any): Block => {
     const block = sanitizeBlock(raw);
-    return block.type === "cover" ? block : { ...block, ...blockBackground(raw) };
+    if (block.type === "cover") return block;
+    return { ...block, ...blockBackground(raw), ...(ALIGNABLE.has(block.type) ? blockAlign(raw) : {}) };
   });
 }
 
@@ -149,6 +184,8 @@ function sanitizeBlock(raw: any): Block {
       return sanitizeTable(id, raw);
     case "carousel":
       return sanitizeCarousel(id, raw);
+    case "faq":
+      return sanitizeFaq(id, raw);
     case "cover":
       return {
         id,
@@ -159,7 +196,7 @@ function sanitizeBlock(raw: any): Block {
         buttonUrl: str(raw.buttonUrl, 500),
         image: imageSrc(raw.image),
         height: raw.height === "small" || raw.height === "large" ? raw.height : "medium",
-        align: raw.align === "left" ? "left" : "center",
+        align: raw.align === "left" || raw.align === "right" ? raw.align : "center",
       };
     default:
       throw new HttpError(400, "Unknown block type");
@@ -197,6 +234,20 @@ function sanitizeCarousel(id: string, raw: any): Block {
       .map((s: any): CarouselSlide => ({ src: imageSrc(s?.src), alt: str(s?.alt, 300) }))
       .filter((s: CarouselSlide) => s.src),
     interval: carouselInterval(raw.interval),
+  };
+}
+
+function sanitizeFaq(id: string, raw: any): Block {
+  const items = Array.isArray(raw.items) ? raw.items : [];
+  if (items.length > FAQ_LIMITS.maxItems) throw new HttpError(400, `An FAQ can have at most ${FAQ_LIMITS.maxItems} questions`);
+  return {
+    id,
+    type: "faq",
+    items: items.map((i: any): FaqItem => ({
+      question: str(i?.question, FAQ_LIMITS.maxQuestion).replace(/\s*\n\s*/g, " "),
+      answer: str(i?.answer, FAQ_LIMITS.maxAnswer),
+    })),
+    ...blockFont(raw),
   };
 }
 

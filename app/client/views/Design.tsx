@@ -4,8 +4,8 @@ import {
   type Design as DesignSettings, type DesignColors, type Pattern,
 } from "../../shared/design";
 import {
-  DEFAULT_STYLE, FONT_SIZE, FONTS, fontParts, resolveStyle, TEXT_ROLES,
-  type FontId, type FontSetting, type SiteStyle, type TextRole,
+  DEFAULT_STYLE, FONT_SIZE, FONTS, fontParts, ownColor, resolveStyle, roleColors, TEXT_ROLES,
+  type FontId, type FontSetting, type RoleStyle, type SiteStyle, type TextRole,
 } from "../../shared/style";
 import { TEMPLATES, type SiteTemplate } from "../../shared/templates";
 import type { Page, Site } from "../../shared/types";
@@ -19,7 +19,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "templates", label: "Templates" },
   { id: "layout", label: "Layout" },
   { id: "colours", label: "Colours & background" },
-  { id: "fonts", label: "Fonts" },
+  { id: "fonts", label: "Fonts & text colours" },
 ];
 
 interface Draft {
@@ -108,12 +108,15 @@ export function Design({ site, onSaved }: { site: Site; onSaved: (s: Site) => vo
                 site={site}
                 accent={draft.accentColor}
                 design={draft.design}
+                style={draft.style}
                 onAccent={(accentColor) => setDraft({ ...draft, accentColor })}
                 onChange={setDesign}
               />
             )}
             {tab === "fonts" && (
               <FontOptions
+                accent={draft.accentColor}
+                design={draft.design}
                 style={draft.style}
                 onChange={(style) => setDraft({ ...draft, style })}
               />
@@ -234,29 +237,45 @@ function LayoutOptions({ design, onChange }: { design: DesignSettings; onChange:
   );
 }
 
-function ColourOptions({ site, accent, design, onAccent, onChange }: {
+/** Background colours set on this tab. Text colours are set per part on the fonts tab. */
+const BACKGROUND_COLORS: (keyof DesignColors)[] = ["background", "surface", "headerBackground"];
+
+/** Where each part of the page sits, for contrast checks and the samples on the fonts tab. */
+const backgroundFor = (role: TextRole, accent: string, c: DesignColors): string =>
+  role === "siteName" || role === "menu" ? c.headerBackground : role === "button" ? accent : c.background;
+
+/** Text that may be hard to read against what's behind it. Shown on both tabs, since either can cause it. */
+function contrastWarnings(accent: string, design: DesignSettings, style: SiteStyle): string[] {
+  const colors = roleColors(style, design.colors, accent);
+  const warnings = (Object.keys(TEXT_ROLES) as TextRole[])
+    .filter((role) => role !== "footer" && contrast(colors[role], backgroundFor(role, accent, design.colors)) < (role === "button" ? 3 : 4.5))
+    .map((role) => `${TEXT_ROLES[role]} may be hard to read on ${role === "button" ? "the accent colour" : role === "siteName" || role === "menu" ? "the header background" : "the page background"}.`);
+  // Cover banners always show white text on the accent colour.
+  if (contrast("#ffffff", accent) < 3) warnings.push("White text on banners may be hard to read with this accent colour.");
+  return warnings;
+}
+
+function ColourOptions({ site, accent, design, style, onAccent, onChange }: {
   site: Site;
   accent: string;
   design: DesignSettings;
+  style: SiteStyle;
   onAccent: (c: string) => void;
   onChange: (d: Partial<DesignSettings>) => void;
 }) {
   const c = design.colors;
   const setColor = (k: keyof DesignColors, v: string) => onChange({ colors: { ...c, [k]: v } });
-  const warnings = [
-    contrast(c.text, c.background) < 4.5 && "Text may be hard to read on the page background.",
-    contrast(c.headerText, c.headerBackground) < 4.5 && "Header text may be hard to read on the header background.",
-    contrast("#ffffff", accent) < 3 && "White text on buttons and banners may be hard to read with this accent colour.",
-  ].filter(Boolean) as string[];
+  const warnings = contrastWarnings(accent, design, style);
 
   return (
     <>
       <div className="colorgrid">
         <label>Accent (buttons, links, banners)<input type="color" value={accent} onChange={(e) => onAccent(e.target.value)} /></label>
-        {(Object.keys(COLOR_LABELS) as (keyof DesignColors)[]).map((k) => (
+        {BACKGROUND_COLORS.map((k) => (
           <label key={k}>{COLOR_LABELS[k]}<input type="color" value={c[k]} onChange={(e) => setColor(k, e.target.value)} /></label>
         ))}
       </div>
+      <small className="muted">Text colours for each part of the page are on the Fonts &amp; text colours tab.</small>
       {warnings.map((w) => <p key={w} className="notice error">{w}</p>)}
 
       <fieldset className="choices">
@@ -270,7 +289,7 @@ function ColourOptions({ site, accent, design, onAccent, onChange }: {
               className={`patternswatch ${design.pattern === p ? "selected" : ""}`}
               onClick={() => onChange({ pattern: p })}
             >
-              <span style={{ backgroundColor: c.background, backgroundImage: patternCss(p, accent, c.text), backgroundSize: patternSize(p) }} />
+              <span style={{ backgroundColor: c.background, backgroundImage: patternCss(p, accent, ownColor(style.body) ?? c.text), backgroundSize: patternSize(p) }} />
               {PATTERNS[p]}
             </button>
           ))}
@@ -298,17 +317,42 @@ const SAMPLES: Record<TextRole, string> = {
   footer: "© 2026 Your site name",
 };
 
-const sampleStyle = (f: FontSetting): React.CSSProperties => {
+const sampleStyle = (f: FontSetting, color: string, background: string): React.CSSProperties => {
   const { family, size } = fontParts(f);
-  return { fontFamily: family, fontSize: size };
+  return { fontFamily: family, fontSize: size, color, background };
 };
 
-function FontOptions({ style, onChange }: { style: SiteStyle; onChange: (s: SiteStyle) => void }) {
-  const set = (role: TextRole, changes: Partial<FontSetting>) => onChange({ ...style, [role]: { ...style[role], ...changes } });
+/** What a part's colour is when it has none of its own, in words. */
+const DEFAULT_COLOR_HINT: Record<TextRole, string> = {
+  siteName: "the accent colour",
+  menu: "the header text colour",
+  title: "the accent colour",
+  heading: "the body text colour",
+  subheading: "the body text colour",
+  body: "the page text colour",
+  quote: "the body text colour",
+  button: "white",
+  footer: "a softened body text colour",
+};
+
+function FontOptions({ accent, design, style, onChange }: {
+  accent: string;
+  design: DesignSettings;
+  style: SiteStyle;
+  onChange: (s: SiteStyle) => void;
+}) {
+  const set = (role: TextRole, changes: Partial<RoleStyle>) => onChange({ ...style, [role]: { ...style[role], ...changes } });
+  const useDefaultColor = (role: TextRole) => {
+    const { color: _own, ...rest } = style[role];
+    onChange({ ...style, [role]: rest });
+  };
+  const colors = roleColors(style, design.colors, accent);
+  const warnings = contrastWarnings(accent, design, style);
   return (
     <>
       <p className="muted">
-        Choose the font and size for each part of your pages. Text you've given its own font in the page editor keeps it.
+        Choose the font, size and colour for each part of your pages. Headings, quotes and the footer follow the body
+        text colour until you give them their own. Text you've given its own font in the page editor keeps it.
       </p>
       <div className="stylelist">
         {(Object.keys(TEXT_ROLES) as TextRole[]).map((role) => (
@@ -325,11 +369,24 @@ function FontOptions({ style, onChange }: { style: SiteStyle; onChange: (s: Site
               <input type="number" min={FONT_SIZE.min} max={FONT_SIZE.max} value={style[role].size} onChange={(e) => set(role, { size: Number(e.target.value) })} />
               <span className="muted">px</span>
             </label>
-            <span className="stylesample" style={sampleStyle(style[role])}>{SAMPLES[role]}</span>
+            <span className="stylecolor">
+              <input
+                type="color"
+                aria-label={`${TEXT_ROLES[role]} colour`}
+                title={ownColor(style[role]) ? `${TEXT_ROLES[role]} colour` : `${TEXT_ROLES[role]} colour (now ${DEFAULT_COLOR_HINT[role]})`}
+                value={colors[role]}
+                onChange={(e) => set(role, { color: e.target.value })}
+              />
+              {ownColor(style[role]) && (
+                <button type="button" className="textlink" title={`Go back to ${DEFAULT_COLOR_HINT[role]}`} onClick={() => useDefaultColor(role)}>Default</button>
+              )}
+            </span>
+            <span className="stylesample" style={sampleStyle(style[role], colors[role], backgroundFor(role, accent, design.colors))}>{SAMPLES[role]}</span>
           </div>
         ))}
       </div>
-      <div><button type="button" onClick={() => onChange(DEFAULT_STYLE)}>Reset fonts to defaults</button></div>
+      {warnings.map((w) => <p key={w} className="notice error">{w}</p>)}
+      <div><button type="button" onClick={() => onChange(DEFAULT_STYLE)}>Reset fonts and colours to defaults</button></div>
     </>
   );
 }

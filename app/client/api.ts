@@ -1,4 +1,5 @@
 import type { Design } from "../shared/design";
+import type { SocialLink } from "../shared/social";
 import type { SiteStyle } from "../shared/style";
 import { MAX_UPLOAD_BYTES, mediaKind, type BulkAction, type DomainInfo, type MediaItem, type MenuItem, type Page, type Revision, type Site, type UserRole, type UserSummary } from "../shared/types";
 
@@ -39,6 +40,8 @@ export type PageInput = Pick<Page, "title" | "slug" | "status" | "blocks"> & { b
 export type SiteInput = Partial<Pick<Site, "name" | "tagline" | "accentColor" | "footerText">> & {
   /** null switches back to the automatic menu. */
   menu?: MenuItem[] | null;
+  /** null or an empty list removes every social link. */
+  social?: SocialLink[] | null;
   /** null resets to the default style. */
   style?: Partial<SiteStyle> | null;
   /** null resets to the default design. */

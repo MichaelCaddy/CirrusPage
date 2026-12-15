@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { carouselInterval, mediaUrl } from "../../shared/render";
 import { FONT_SIZE, FONTS, fontParts, resolveStyle, type FontId, type FontSetting, type TextRole } from "../../shared/style";
-import { CAROUSEL_LIMITS, TABLE_LIMITS, type BackgroundTint, type Block, type BlockType, type Page, type Site, type TableCell } from "../../shared/types";
+import { CAROUSEL_LIMITS, FAQ_LIMITS, TABLE_LIMITS, type BackgroundTint, type Block, type BlockType, type ContentAlign, type Page, type Site, type TableCell } from "../../shared/types";
 import { api, errorMessage } from "../api";
 import { displayName, MediaPicker } from "../views/MediaLibrary";
 
@@ -13,6 +13,7 @@ const BLOCK_TYPES: { type: BlockType; label: string; icon: string }[] = [
   { type: "carousel", label: "Carousel", icon: "⇆" },
   { type: "list", label: "List", icon: "≡" },
   { type: "quote", label: "Quote", icon: "❝" },
+  { type: "faq", label: "FAQ (expandable)", icon: "?" },
   { type: "button", label: "Button", icon: "▭" },
   { type: "table", label: "Table", icon: "▦" },
   { type: "divider", label: "Divider", icon: "―" },
@@ -20,6 +21,37 @@ const BLOCK_TYPES: { type: BlockType; label: string; icon: string }[] = [
 
 type TableBlock = Extract<Block, { type: "table" }>;
 type CarouselBlock = Extract<Block, { type: "carousel" }>;
+type FaqBlock = Extract<Block, { type: "faq" }>;
+
+/** Blocks whose content can sit left, centre or right. The divider and carousel fill the width. */
+type AlignableBlock = Extract<Block, { type: "heading" | "paragraph" | "image" | "button" | "list" | "quote" | "table" | "faq" | "cover" }>;
+const ALIGNABLE: BlockType[] = ["heading", "paragraph", "image", "button", "list", "quote", "table", "faq", "cover"];
+const isAlignable = (b: Block): b is AlignableBlock => ALIGNABLE.includes(b.type);
+
+/** The cover banner is centred unless set otherwise; every other block starts on the left. */
+const alignOf = (b: AlignableBlock): ContentAlign => (b.type === "cover" ? b.align : b.align ?? "left");
+
+/** Left isn't stored on ordinary blocks, so their saved form stays as it was before alignment existed. */
+const withAlign = (b: AlignableBlock, align: ContentAlign): Block =>
+  b.type === "cover" ? { ...b, align } : { ...b, align: align === "left" ? undefined : align };
+
+const ALIGNMENTS: { value: ContentAlign; label: string }[] = [
+  { value: "left", label: "Align left" },
+  { value: "center", label: "Align centre" },
+  { value: "right", label: "Align right" },
+];
+
+/** Four lines, alternately long and short, lined up like the alignment they stand for. */
+function AlignIcon({ align }: { align: ContentAlign }) {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+      {[14, 9, 14, 9].map((w, i) => {
+        const x = align === "left" ? 1 : align === "right" ? 15 - w : (16 - w) / 2;
+        return <line key={i} x1={x} x2={x + w} y1={2.5 + i * 3.7} y2={2.5 + i * 3.7} stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />;
+      })}
+    </svg>
+  );
+}
 
 const emptyCell = (): TableCell => ({ src: "", alt: "", text: "" });
 const emptyRow = (columns: number) => Array.from({ length: columns }, emptyCell);
@@ -37,6 +69,7 @@ function newBlock(type: BlockType): Block {
     case "list": return { id, type, ordered: false, items: [""] };
     case "quote": return { id, type, text: "", cite: "" };
     case "divider": return { id, type };
+    case "faq": return { id, type, items: [{ question: "", answer: "" }] };
     case "table": return { id, type, columns: 2, borders: false, rows: [emptyRow(2)] };
     case "cover": return { id, type, heading: "", text: "", buttonLabel: "", buttonUrl: "", image: "", height: "medium", align: "center" };
   }
@@ -213,10 +246,17 @@ function BlockItem({ site, block, selected, canMoveUp, canMoveDown, onSelect, on
       const c = activeItem.current % block.columns;
       onChange(setCell(block, r, c, { text }));
     }
+    if (block.type === "faq") {
+      // activeItem holds the question whose answer has focus.
+      onChange({ ...block, items: block.items.map((item, i) => (i === activeItem.current ? { ...item, answer: text } : item)) });
+    }
   };
 
-  const hasFormatting = ["paragraph", "list", "quote", "table"].includes(block.type);
+  const hasFormatting = ["paragraph", "list", "quote", "table", "faq"].includes(block.type);
 
+  const align = isAlignable(block) ? alignOf(block) : null;
+  // The cover banner positions its own content (see CoverBody).
+  const alignClass = align && align !== "left" && block.type !== "cover" ? `al-${align}` : "";
   const custom = "font" in block && block.font ? fontParts(block.font) : null;
   const bg = block.type !== "cover" && block.background?.image ? block.background : null;
   const style: Record<string, string> = {};
@@ -225,7 +265,7 @@ function BlockItem({ site, block, selected, canMoveUp, canMoveDown, onSelect, on
 
   return (
     <div
-      className={`block block-${block.type} ${selected ? "selected" : ""} ${custom ? "customfont" : ""} ${bg ? `hasbg bg-${bg.tint}` : ""}`}
+      className={`block block-${block.type} ${alignClass} ${selected ? "selected" : ""} ${custom ? "customfont" : ""} ${bg ? `hasbg bg-${bg.tint}` : ""}`}
       style={custom || bg ? (style as React.CSSProperties) : undefined}
       onClick={(e) => { e.stopPropagation(); onSelect(); }}
       onFocus={onSelect}
@@ -235,6 +275,17 @@ function BlockItem({ site, block, selected, canMoveUp, canMoveDown, onSelect, on
           <span className="blockname">{labelFor(block.type)}</span>
           <button type="button" title="Move up" aria-label="Move up" disabled={!canMoveUp} onClick={() => onMove(-1)}>↑</button>
           <button type="button" title="Move down" aria-label="Move down" disabled={!canMoveDown} onClick={() => onMove(1)}>↓</button>
+          {align && isAlignable(block) && (
+            <>
+              <span className="sep" />
+              {ALIGNMENTS.map((a) => (
+                <button key={a.value} type="button" title={a.label} aria-label={a.label} aria-pressed={align === a.value}
+                  className={align === a.value ? "on" : ""} onClick={() => onChange(withAlign(block, a.value))}>
+                  <AlignIcon align={a.value} />
+                </button>
+              ))}
+            </>
+          )}
           {hasFormatting && (
             <>
               <span className="sep" />
@@ -367,6 +418,8 @@ function BlockBody({ site, block, textRef, activeItem, onChange, setText }: {
       return <TableBody site={site} block={block} textRef={textRef} activeItem={activeItem} onChange={onChange} />;
     case "carousel":
       return <CarouselBody site={site} block={block} onChange={onChange} />;
+    case "faq":
+      return <FaqBody block={block} textRef={textRef} activeItem={activeItem} onChange={onChange} />;
     case "cover":
       return <CoverBody site={site} block={block} onChange={onChange} />;
     case "divider":
@@ -383,7 +436,7 @@ function CoverBody({ site, block, onChange }: {
     ? { backgroundImage: `linear-gradient(rgba(0,0,0,.45),rgba(0,0,0,.45)),url("${mediaUrl(block.image, "")}")` }
     : undefined;
   return (
-    <div className={`canvascover cover-${block.height} ${block.align === "left" ? "cover-left" : ""}`} style={bg}>
+    <div className={`canvascover cover-${block.height} ${block.align === "left" || block.align === "right" ? `cover-${block.align}` : ""}`} style={bg}>
       <div className="canvascoverinner">
         <GrowingText className="canvascoverheading" aria-label="Banner heading" placeholder="Big heading" value={block.heading}
           onChange={(e) => onChange({ ...block, heading: e.target.value.replace(/\n/g, " ") })} />
@@ -560,6 +613,80 @@ function CarouselBody({ site, block, onChange }: { site: Site; block: CarouselBl
   );
 }
 
+/**
+ * Every question with its answer open, so both can be edited in place. On the published page
+ * only the questions show until a visitor clicks one.
+ */
+function FaqBody({ block, textRef, activeItem, onChange }: {
+  block: FaqBlock;
+  textRef: React.MutableRefObject<HTMLTextAreaElement | null>;
+  activeItem: React.MutableRefObject<number>;
+  onChange: (b: Block) => void;
+}) {
+  const wrapper = useRef<HTMLDivElement>(null);
+  const focusQuestion = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (focusQuestion.current === null) return;
+    wrapper.current?.querySelectorAll<HTMLTextAreaElement>(".canvasfaqquestion")[focusQuestion.current]?.focus();
+    focusQuestion.current = null;
+  });
+
+  const { items } = block;
+  const setItems = (next: FaqBlock["items"]) => onChange({ ...block, items: next });
+  const setItem = (i: number, changes: Partial<FaqBlock["items"][number]>) =>
+    setItems(items.map((item, j) => (j === i ? { ...item, ...changes } : item)));
+  const move = (i: number, dir: -1 | 1) => {
+    const next = [...items];
+    [next[i], next[i + dir]] = [next[i + dir], next[i]];
+    setItems(next);
+  };
+  const add = () => {
+    focusQuestion.current = items.length;
+    setItems([...items, { question: "", answer: "" }]);
+  };
+
+  return (
+    <div className="canvasfaq" ref={wrapper}>
+      {items.map((item, i) => (
+        <div key={i} className="canvasfaqitem">
+          <div className="canvasfaqhead">
+            <GrowingText
+              className="canvasfaqquestion"
+              aria-label={`Question ${i + 1}`}
+              placeholder="Question"
+              maxLength={FAQ_LIMITS.maxQuestion}
+              value={item.question}
+              // The formatting buttons only apply to answers.
+              onFocus={() => { textRef.current = null; }}
+              onChange={(e) => setItem(i, { question: e.target.value.replace(/\n/g, " ") })}
+            />
+            <div className="faqactions">
+              <button type="button" title="Move up" aria-label={`Move question ${i + 1} up`} disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
+              <button type="button" title="Move down" aria-label={`Move question ${i + 1} down`} disabled={i === items.length - 1} onClick={() => move(i, 1)}>↓</button>
+              {items.length > 1 && (
+                <button type="button" title="Remove question" aria-label={`Remove question ${i + 1}`} onClick={() => setItems(items.filter((_, j) => j !== i))}>✕</button>
+              )}
+            </div>
+          </div>
+          <GrowingText
+            className="canvasfaqanswer"
+            aria-label={`Answer ${i + 1}`}
+            placeholder="Answer, shown when a visitor clicks the question"
+            maxLength={FAQ_LIMITS.maxAnswer}
+            value={item.answer}
+            onFocus={(e) => { textRef.current = e.currentTarget; activeItem.current = i; }}
+            onChange={(e) => setItem(i, { answer: e.target.value })}
+          />
+        </div>
+      ))}
+      <button type="button" className="textlink addrow" disabled={items.length >= FAQ_LIMITS.maxItems} onClick={add}>
+        + Add question
+      </button>
+    </div>
+  );
+}
+
 const setCell = (block: TableBlock, r: number, c: number, changes: Partial<TableCell>): TableBlock => ({
   ...block,
   rows: block.rows.map((row, i) => (i === r ? row.map((cell, j) => (j === c ? { ...cell, ...changes } : cell)) : row)),
@@ -652,7 +779,8 @@ const roleFor = (b: StyledBlock): TextRole => {
  * both are saved on the block, so later changes to the site style don't affect it.
  */
 function BlockFont({ site, block, onChange }: { site: Site; block: StyledBlock; onChange: (b: Block) => void }) {
-  const inherited = resolveStyle(site.style)[roleFor(block)];
+  const { font: inheritedFont, size: inheritedSize } = resolveStyle(site.style)[roleFor(block)];
+  const inherited: FontSetting = { font: inheritedFont, size: inheritedSize };
   const font = block.font;
   const set = (changes: Partial<FontSetting>) => onChange({ ...block, font: { ...(font ?? inherited), ...changes } });
 
@@ -871,13 +999,7 @@ export function BlockSettings({ site, block, pages, onChange }: { site: Site; bl
               <option value="large">Tall (most of the screen)</option>
             </select>
           </label>
-          <label>
-            Text position
-            <select value={block.align} onChange={(e) => onChange({ ...block, align: e.target.value === "left" ? "left" : "center" })}>
-              <option value="center">Centred</option>
-              <option value="left">Left</option>
-            </select>
-          </label>
+          <small className="muted">Use the alignment buttons above the banner to place its text left, centre or right.</small>
           {block.buttonLabel
             ? <LinkPicker site={site} value={block.buttonUrl} pages={pages} onChange={(buttonUrl) => onChange({ ...block, buttonUrl })} />
             : <small className="muted">Type button text on the banner to add a button.</small>}
@@ -908,7 +1030,12 @@ export function BlockSettings({ site, block, pages, onChange }: { site: Site; bl
           <small className="muted">Cells sit side by side on wider screens and stack on phones. Each cell can hold an image, text or both.</small>
         </>
       )}
-      {(block.type === "paragraph" || block.type === "quote" || block.type === "list" || block.type === "table") && (
+      {block.type === "faq" && (
+        <small className="muted">
+          Visitors see the questions and click one to show its answer. Leave a blank line in an answer to start a new paragraph.
+        </small>
+      )}
+      {(block.type === "paragraph" || block.type === "quote" || block.type === "list" || block.type === "table" || block.type === "faq") && (
         <small className="muted">Select text and use the toolbar for bold, italic and links.</small>
       )}
       {block.type === "divider" && <small className="muted">A horizontal line between sections.</small>}
