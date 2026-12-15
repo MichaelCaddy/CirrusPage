@@ -545,6 +545,59 @@ describe("table block", () => {
     expect((await call("POST", pagePath(), { title: "Tall", blocks: [{ type: "table", columns: 2, rows }] }, token)).status).toBe(400);
   });
 
+  it("colours cells, switching to white text on dark colours", async () => {
+    const page = await newPage({
+      title: "Colours",
+      status: "published",
+      blocks: [{
+        type: "table",
+        columns: 3,
+        rows: [[
+          { text: "Light", background: "#FDE68A" },
+          { text: "Dark", background: "#1e3a8a" },
+          { text: "Bad", background: "red;}body{x:y" },
+        ], [{ background: "#eeeeee" }]],
+      }],
+    });
+    const rows = (page.blocks[0] as Extract<Block, { type: "table" }>).rows;
+    expect(rows[0].map((c) => c.background)).toEqual(["#fde68a", "#1e3a8a", undefined]);
+    const out = live("colours")!;
+    expect(out).toContain('<div class="cell filled" style="background:#fde68a"><p>Light</p></div>');
+    expect(out).toContain('<div class="cell filled dark" style="background:#1e3a8a"><p>Dark</p></div>');
+    expect(out).toContain('<div class="cell"><p>Bad</p></div>');
+    // A row with only a coloured cell is kept.
+    expect(out).toContain('<div class="cell filled" style="background:#eeeeee"></div>');
+    expect(out).not.toContain("red;}");
+  });
+
+  it("sets rounded corners and the space between cells, leaving older tables as they were", async () => {
+    const table = (extra: object) => ({ type: "table", columns: 1, rows: [[{ text: "x" }]], ...extra });
+    const page = await newPage({
+      title: "Shapes",
+      status: "published",
+      blocks: [
+        table({ borders: true }),
+        table({ borders: true, corners: "rounded" }),
+        table({ borders: true, corners: "rounded", spacing: "medium" }),
+        table({ borders: false, spacing: "none" }),
+        table({ borders: false, spacing: "large", corners: "oval" }),
+        table({ borders: true, spacing: "huge" }),
+      ],
+    });
+    expect(page.blocks.map((b: any) => [b.corners, b.spacing])).toEqual([
+      [undefined, undefined], ["rounded", undefined], ["rounded", "medium"], [undefined, "none"], [undefined, "large"], [undefined, undefined],
+    ]);
+    const classes = [...live("shapes")!.matchAll(/<div class="(table [^"]*)">/g)].map((m) => m[1]);
+    expect(classes).toEqual([
+      "table cols-1 bordered",
+      "table cols-1 bordered rounded",
+      "table cols-1 bordered sp-medium rounded spaced",
+      "table cols-1 sp-none",
+      "table cols-1",
+      "table cols-1 bordered",
+    ]);
+  });
+
   it("strips unsafe image addresses in cells", async () => {
     await newPage({
       title: "Bad",

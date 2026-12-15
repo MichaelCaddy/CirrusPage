@@ -124,6 +124,9 @@ export function contrast(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
+/** Whether white text reads better than black on this colour. */
+export const isDark = (hex: string): boolean => contrast(hex, "#ffffff") > contrast(hex, "#000000");
+
 /** The CSS background layers for a pattern, tinted with the site's colours. */
 export function patternCss(p: Pattern, accent: string, text: string): string {
   switch (p) {

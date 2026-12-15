@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { resolveDesign, type Design } from "../shared/design";
+import { isHexColor, resolveDesign, type Design } from "../shared/design";
 import { carouselInterval, SAFE_LINK } from "../shared/render";
 import { isSocialNetwork, MAX_SOCIAL_LINKS, SOCIAL_NETWORKS, socialUrl, type SocialLink } from "../shared/social";
 import { clampSize, DEFAULT_STYLE, isFontId, ownColor, type FontSetting, type RoleStyle, type SiteStyle, type TextRole } from "../shared/style";
-import { CAROUSEL_LIMITS, FAQ_LIMITS, MAX_MENU_ITEMS, TABLE_LIMITS, type Block, type BlockBackground, type CarouselSlide, type FaqItem, type TableCell, type MenuItem, type MenuLink, type Page, type SiteSettings } from "../shared/types";
+import { CAROUSEL_LIMITS, FAQ_LIMITS, MAX_MENU_ITEMS, TABLE_LIMITS, type Block, type BlockBackground, type CarouselSlide, type FaqItem, type TableCell, TABLE_SPACING, type TableSpacing, type MenuItem, type MenuLink, type Page, type SiteSettings } from "../shared/types";
 
 export class HttpError extends Error {
   constructor(public status: number, message: string) {
@@ -207,12 +207,20 @@ function sanitizeTable(id: string, raw: any): Block {
   const columns = Math.min(Math.max(Math.trunc(Number(raw.columns)) || 2, 1), TABLE_LIMITS.maxColumns);
   const rows = Array.isArray(raw.rows) ? raw.rows : [];
   if (rows.length > TABLE_LIMITS.maxRows) throw new HttpError(400, `A table can have at most ${TABLE_LIMITS.maxRows} rows`);
-  const cell = (c: any): TableCell => ({ src: str(c?.src, 500), alt: str(c?.alt, 300), text: str(c?.text, 5000) });
+  const cell = (c: any): TableCell => ({
+    src: str(c?.src, 500),
+    alt: str(c?.alt, 300),
+    text: str(c?.text, 5000),
+    ...(isHexColor(c?.background) ? { background: c.background.toLowerCase() } : {}),
+  });
+  const spacing = typeof raw.spacing === "string" && raw.spacing in TABLE_SPACING ? (raw.spacing as TableSpacing) : undefined;
   return {
     id,
     type: "table",
     columns,
     borders: raw.borders === true,
+    ...(raw.corners === "rounded" ? { corners: "rounded" as const } : {}),
+    ...(spacing ? { spacing } : {}),
     // Pads or trims each row so the grid always lines up.
     rows: (rows.length ? rows : [[]]).map((r: unknown) =>
       Array.from({ length: columns }, (_, i) => cell(Array.isArray(r) ? r[i] : undefined))

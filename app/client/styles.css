@@ -258,6 +258,22 @@ legend { padding: 0 4px; font-weight: 600; }
 .canvascells.bordered { gap: 0; }
 .canvascells.bordered .canvascell { border: 1px solid #c8cdd7; border-radius: 0; padding: 12px; }
 .canvascell .canvasimage { margin-bottom: 8px; }
+.canvascell { position: relative; }
+.canvascells:not(.bordered) .canvascell.filled { border-style: solid; border-color: transparent; }
+.canvascell.dark { color: #fff; }
+.canvascell.dark ::placeholder { color: rgba(255, 255, 255, .7); }
+/* Rounded: each cell when they're spaced apart, otherwise only the table's outer corners. */
+.canvascells.rounded.spaced .canvascell { border-radius: 10px; }
+.canvascells.rounded:not(.spaced) .canvascell { border-radius: 0; }
+.canvastable.rounded .canvasrow:first-child .canvascell:first-child { border-top-left-radius: 10px; }
+.canvastable.rounded .canvasrow:first-child .canvascell:last-child { border-top-right-radius: 10px; }
+.canvastable.rounded .canvasrow:nth-last-child(2) .canvascell:first-child { border-bottom-left-radius: 10px; }
+.canvastable.rounded .canvasrow:nth-last-child(2) .canvascell:last-child { border-bottom-right-radius: 10px; }
+.cellcolor { position: absolute; top: 4px; right: 4px; display: flex; align-items: center; gap: 2px; opacity: 0; font: 12px system-ui, sans-serif; }
+.canvascell:hover .cellcolor, .cellcolor:focus-within { opacity: 1; }
+@media (hover: none) { .cellcolor { opacity: 1; } }
+.cellcolor input[type="color"] { width: 26px; height: 22px; padding: 1px; cursor: pointer; }
+.cellcolor button { padding: 1px 5px; font-size: 11px; }
 .canvascell .imageactions { flex-wrap: wrap; margin: 0 0 8px; }
 .canvascell .imageactions button { padding: 3px 8px; font-size: 12px; }
 .canvas .canvasalt { width: 100%; margin-bottom: 8px; font: 13px system-ui, sans-serif; color: var(--muted); border-bottom: 1px dashed #d0d5de; }

@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { isDark } from "../../shared/design";
 import { carouselInterval, mediaUrl } from "../../shared/render";
 import { FONT_SIZE, FONTS, fontParts, resolveStyle, type FontId, type FontSetting, type TextRole } from "../../shared/style";
-import { CAROUSEL_LIMITS, FAQ_LIMITS, TABLE_LIMITS, type BackgroundTint, type Block, type BlockType, type ContentAlign, type Page, type Site, type TableCell } from "../../shared/types";
+import { CAROUSEL_LIMITS, FAQ_LIMITS, TABLE_LIMITS, TABLE_SPACING, tableSpacing, type TableSpacing, type BackgroundTint, type Block, type BlockType, type ContentAlign, type Page, type Site, type TableCell } from "../../shared/types";
 import { api, errorMessage } from "../api";
 import { displayName, MediaPicker } from "../views/MediaLibrary";
 
@@ -707,14 +708,31 @@ function TableBody({ site, block, textRef, activeItem, onChange }: {
   onChange: (b: Block) => void;
 }) {
   const removeRow = (r: number) => onChange({ ...block, rows: block.rows.filter((_, i) => i !== r) });
+  const gap = `${TABLE_SPACING[tableSpacing(block)].rem}rem`;
+  const spaced = tableSpacing(block) !== "none";
+  const rounded = block.corners === "rounded" ? `rounded ${spaced ? "spaced" : ""}` : "";
 
   return (
-    <div className="canvastable">
+    <div className={`canvastable ${block.corners === "rounded" && !spaced ? "rounded" : ""}`}>
       {block.rows.map((row, r) => (
-        <div key={r} className="canvasrow">
-          <div className={`canvascells ${block.borders ? "bordered" : ""}`} style={{ gridTemplateColumns: `repeat(${block.columns}, minmax(0, 1fr))` }}>
+        <div key={r} className="canvasrow" style={{ marginBottom: gap }}>
+          <div className={`canvascells ${block.borders ? "bordered" : ""} ${rounded}`} style={{ gridTemplateColumns: `repeat(${block.columns}, minmax(0, 1fr))`, gap }}>
             {row.map((cell, c) => (
-              <div key={c} className="canvascell">
+              <div
+                key={c}
+                className={`canvascell ${cell.background ? "filled" : ""} ${cell.background && isDark(cell.background) ? "dark" : ""}`}
+                style={cell.background ? { background: cell.background } : undefined}
+              >
+                <div className="cellcolor">
+                  <label title="Cell colour">
+                    <span className="visually-hidden">Row {r + 1} column {c + 1} colour</span>
+                    <input type="color" value={cell.background ?? "#ffffff"} onChange={(e) => onChange(setCell(block, r, c, { background: e.target.value }))} />
+                  </label>
+                  {cell.background && (
+                    <button type="button" title="Remove cell colour" aria-label={`Remove row ${r + 1} column ${c + 1} colour`}
+                      onClick={() => onChange(setCell(block, r, c, { background: undefined }))}>✕</button>
+                  )}
+                </div>
                 <ImageChooser
                   site={site}
                   src={cell.src}
@@ -1024,10 +1042,31 @@ export function BlockSettings({ site, block, pages, onChange }: { site: Site; bl
             <small className="muted">Fewer columns removes the content of the columns on the right.</small>
           </label>
           <label className="checkline">
-            <input type="checkbox" checked={block.borders} onChange={(e) => onChange({ ...block, borders: e.target.checked })} />
+            <input
+              type="checkbox"
+              checked={block.borders}
+              // Keeps the spacing shown, which otherwise follows the borders for tables that never chose one.
+              onChange={(e) => onChange({ ...block, borders: e.target.checked, spacing: tableSpacing(block) })}
+            />
             Show borders
           </label>
-          <small className="muted">Cells sit side by side on wider screens and stack on phones. Each cell can hold an image, text or both.</small>
+          <label>
+            Corners
+            <select value={block.corners ?? "square"} onChange={(e) => onChange({ ...block, corners: e.target.value === "rounded" ? "rounded" : undefined })}>
+              <option value="square">Square</option>
+              <option value="rounded">Rounded</option>
+            </select>
+          </label>
+          <label>
+            Space between cells
+            <select value={tableSpacing(block)} onChange={(e) => onChange({ ...block, spacing: e.target.value as TableSpacing })}>
+              {Object.entries(TABLE_SPACING).map(([id, s]) => <option key={id} value={id}>{s.label}</option>)}
+            </select>
+          </label>
+          <small className="muted">
+            Cells sit side by side on wider screens and stack on phones. Each cell can hold an image, text or both, and
+            have its own colour: use the colour square at the top of the cell. Text turns white on dark colours.
+          </small>
         </>
       )}
       {block.type === "faq" && (

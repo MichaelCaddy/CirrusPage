@@ -9,10 +9,26 @@ export interface TableCell {
   src: string; // image, same format as an image block's src
   alt: string;
   text: string; // supports the inline **bold**, *italic* and [link](url) syntax
+  background?: string; // #rrggbb behind the cell; text turns white on dark colours
 }
 
 /** Limits for table blocks, shared by the editor and the server. */
 export const TABLE_LIMITS = { maxColumns: 4, maxRows: 20 } as const;
+
+/** The space between a table's cells. */
+export const TABLE_SPACING = {
+  none: { label: "None", rem: 0 },
+  small: { label: "Small", rem: 0.5 },
+  medium: { label: "Medium", rem: 1 },
+  large: { label: "Large", rem: 1.5 },
+} as const;
+
+export type TableSpacing = keyof typeof TABLE_SPACING;
+export type TableCorners = "square" | "rounded";
+
+/** A table's spacing. Tables saved before it could be chosen keep theirs: none with borders, large without. */
+export const tableSpacing = (b: { borders: boolean; spacing?: TableSpacing }): TableSpacing =>
+  b.spacing && b.spacing in TABLE_SPACING ? b.spacing : b.borders ? "none" : "large";
 
 /** One picture in a carousel block. */
 export interface CarouselSlide {
@@ -72,7 +88,16 @@ export type Block =
   // Questions that each expand to show their answer when clicked.
   | ({ id: string; type: "faq"; items: FaqItem[] } & Styled & Bg & Aligned)
   // Lays images and text out side by side. Every row has exactly `columns` cells.
-  | ({ id: string; type: "table"; columns: number; borders: boolean; rows: TableCell[][] } & Styled & Bg & Aligned)
+  | ({
+      id: string;
+      type: "table";
+      columns: number;
+      borders: boolean;
+      /** Square unless set. Rounds the table's outline, or each cell's when they're spaced apart. */
+      corners?: TableCorners;
+      spacing?: TableSpacing;
+      rows: TableCell[][];
+    } & Styled & Bg & Aligned)
   // A full-width banner with a background picture (or the accent colour), big heading and a button.
   | {
       id: string;

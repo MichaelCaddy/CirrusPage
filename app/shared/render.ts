@@ -1,7 +1,7 @@
-import { patternCss, patternSize, resolveDesign, rgba, WIDTHS, type Design } from "./design";
+import { isDark, isHexColor, patternCss, patternSize, resolveDesign, rgba, WIDTHS, type Design } from "./design";
 import { isSocialNetwork, SOCIAL_NETWORKS, socialIcon, socialUrl } from "./social";
 import { fontCss, ownColor, resolveStyle, type SiteStyle } from "./style";
-import { CAROUSEL_LIMITS, type Block, type CarouselSlide, type MenuItem, type MenuLink, type NavItem, type NavLink, type Page, type SiteSettings, type TableCell } from "./types";
+import { CAROUSEL_LIMITS, type Block, type CarouselSlide, type MenuItem, type MenuLink, type NavItem, type NavLink, type Page, type SiteSettings, type TableCell, tableSpacing } from "./types";
 
 export interface RenderOptions {
   /** URL prefix the site is served under, e.g. "https://cdn.example.com/sites/abc". */
@@ -77,13 +77,16 @@ const multiline = (text: string, attrs = ""): string =>
 const fontAttr = (b: Block): string =>
   "font" in b && b.font ? ` style="${escapeHtml(fontCss(b.font))}"` : "";
 
-const isEmptyCell = (c: TableCell) => !c.src && !c.text.trim();
+// A coloured cell keeps its place (and its colour) even with nothing in it.
+const isEmptyCell = (c: TableCell) => !c.src && !c.text.trim() && !isHexColor(c.background);
 
 function renderCell(c: TableCell, o: RenderOptions): string {
   const img = c.src
     ? `<img src="${escapeHtml(mediaUrl(c.src, o.base))}" alt="${escapeHtml(c.alt)}" loading="lazy">`
     : "";
-  return `<div class="cell">${img}${multiline(c.text)}</div>`;
+  const bg = isHexColor(c.background) ? c.background : "";
+  const attrs = bg ? ` class="cell filled${isDark(bg) ? " dark" : ""}" style="background:${bg}"` : ` class="cell"`;
+  return `<div${attrs}>${img}${multiline(c.text)}</div>`;
 }
 
 /** Seconds on each carousel slide, kept within the limits; anything that isn't a number gets the default. */
@@ -197,7 +200,16 @@ function renderBlock(b: Block, o: RenderOptions): string {
       const rows = b.rows.filter((r) => !r.every(isEmptyCell));
       if (!rows.length) return "";
       const cols = Math.min(Math.max(b.columns, 1), 4);
-      return `<div class="table cols-${cols}${b.borders ? " bordered" : ""}"${s}>${rows
+      const spacing = tableSpacing(b);
+      const classes = [
+        "table",
+        `cols-${cols}`,
+        b.borders && "bordered",
+        // Only tables that differ from how they looked before these options existed get a spacing class.
+        b.spacing && spacing !== (b.borders ? "none" : "large") && `sp-${spacing}`,
+        b.corners === "rounded" && (spacing === "none" ? "rounded" : "rounded spaced"),
+      ].filter(Boolean).join(" ");
+      return `<div class="${classes}"${s}>${rows
         .map((r) => r.map((c) => renderCell(c, o)).join(""))
         .join("")}</div>`;
     }
@@ -290,6 +302,14 @@ cite{display:block;margin-top:.5rem;font:.85rem system-ui,sans-serif;color:${mut
 .cell img{display:block;margin-bottom:.75rem}
 .bordered{gap:0;border:1px solid ${line};align-items:stretch}
 .bordered .cell{padding:1rem;border:1px solid ${line};background:${c.surface}}
+.cell.filled{padding:1rem}
+.cell.dark{color:#fff}
+.cell.dark a{color:#fff}
+.table.sp-none{gap:0}.table.sp-small{gap:.5rem}.table.sp-medium{gap:1rem}.table.sp-large{gap:1.5rem}
+.bordered.sp-small,.bordered.sp-medium,.bordered.sp-large{border:0}
+.table.rounded{border-radius:10px;overflow:hidden}
+.table.rounded.spaced{border-radius:0;overflow:visible}
+.rounded.spaced .cell{border-radius:10px}
 .cover{display:flex;align-items:center;justify-content:center;margin:1.5rem calc(50% - 50vw);padding:3rem 1.5rem;color:#fff;text-align:center;background-color:${accent};background-image:linear-gradient(135deg,rgba(255,255,255,.1),rgba(0,0,0,.4));background-size:cover;background-position:center}
 .cover-small{min-height:240px}.cover-medium{min-height:380px}.cover-large{min-height:72vh}
 .cover-left{justify-content:flex-start;text-align:left}
@@ -312,7 +332,7 @@ main>.cover:last-child{margin-bottom:-2rem}
 .bg-dark a:not(.btn),.bg-dark cite{color:#fff}
 .bg-dark h1,.bg-dark h2,.bg-dark h3,.bg-dark blockquote{color:#fff}
 .bg-dark hr{border-top-color:rgba(255,255,255,.5)}
-.bg-dark .bordered .cell{color:${c.text}}
+.bg-dark .bordered .cell,.bg-dark .cell.filled:not(.dark){color:${c.text}}
 .faq{margin:1.5rem 0;border-top:1px solid ${line}}
 .faq details{border-bottom:1px solid ${line}}
 .faq summary{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:1rem 0;cursor:pointer;font-weight:600;list-style:none}
