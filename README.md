@@ -54,17 +54,13 @@ Each browser test wipes the dev server's website and sets up a fresh one, so the
 
 ## Deploying
 
-Requires the [AWS SAM CLI](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html) and AWS CLI v2:
+Deploying needs three things on the computer you deploy from:
 
-```sh
-# AWS CLI v2 (the container runs on x86_64 Linux)
-curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o awscliv2.zip
-unzip awscliv2.zip && sudo ./aws/install
+- **[AWS SAM CLI](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html)**: `npm run deploy` uses it to build and deploy the stack.
+- **[AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html)**: the easiest way to sign in to AWS, and used by the maintenance commands below.
+- **AWS credentials** for the account to deploy into, for example from `aws configure` or `aws login`. Deploying creates IAM roles, so the credentials need permission to do that.
 
-# SAM CLI
-curl -L "https://github.com/aws/aws-sam-cli/releases/latest/download/aws-sam-cli-linux-x86_64.zip" -o sam.zip
-unzip sam.zip -d sam-installation && sudo ./sam-installation/install
-```
+The dev container (`.devcontainer/`) installs both CLIs automatically when it's built, on Intel/AMD and ARM machines alike, so with it you only need to sign in. Without it, install them with AWS's installers from the links above. Deploy from Linux, macOS, WSL or the dev container: the deploy script doesn't run in the Windows command prompt or PowerShell.
 
 ### Instances
 

@@ -4,3 +4,10 @@ dist/
 .env
 *.log
 e2e-results/
+
+# AWS installers downloaded by hand. The dev container installs the tools from a temporary
+# folder (.devcontainer/install-aws-tools.sh), so these should never be in the project.
+/aws/
+/sam-installation/
+/awscliv2.zip
+/sam.zip

@@ -13,6 +13,22 @@ import { loadInstance, ROOT } from "./instance";
 const instance = loadInstance(process.argv[2], "npm run deploy -- <instance>");
 const { config } = instance;
 
+// The script starts npm and sam directly, which Windows can't do outside a shell.
+if (process.platform === "win32") {
+  console.error("Deploy from Linux, macOS, WSL or the dev container: this script doesn't run in the Windows command prompt or PowerShell.");
+  process.exit(1);
+}
+
+// Checked before anything is created in AWS, so a missing tool doesn't leave a half-done first deploy.
+if (spawnSync("sam", ["--version"], { stdio: "ignore" }).error) {
+  console.error(
+    "The AWS SAM CLI isn't installed, and deploying needs it.\n" +
+    "The dev container installs it when it's built. Otherwise see\n" +
+    "https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html"
+  );
+  process.exit(1);
+}
+
 if (config.domainName && !config.certificateArn) {
   console.error(`${instance.configFile} sets domainName but not certificateArn (an ACM certificate in us-east-1).`);
   process.exit(1);
