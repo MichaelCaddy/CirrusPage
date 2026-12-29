@@ -2,6 +2,8 @@
 
 A serverless CMS for building and managing a website without writing code. Each installation hosts one website, and everyone with a login edits that same site. Editors work in a React admin app; every publish writes plain static HTML to S3, so the live site costs almost nothing to host and needs no database or running servers.
 
+This has been created through vibe coding using Claude. I am an AWS Certified Solution Architect but my background is mainly infrastructure, not Web UI. I've used Claude to be able to explain what I'm after from a front end view and iterate through the designs to get to this stage.
+
 ## How it works
 
 ```
