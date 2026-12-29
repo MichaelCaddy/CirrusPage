@@ -10,7 +10,7 @@
   ],
   // Git distrusts folders shared from Windows because their owner appears to differ. Setting
   // this system-wide leaves the git identity VS Code copies into ~/.gitconfig untouched.
-  "postCreateCommand": "sudo chown node node_modules && sudo git config --system --add safe.directory ${containerWorkspaceFolder} && npm install && bash .devcontainer/install-aws-tools.sh",
+  "postCreateCommand": "sudo chown node node_modules && sudo git config --system --add safe.directory ${containerWorkspaceFolder} && npm install && bash .devcontainer/install-aws-tools.sh && npx -w app playwright install --with-deps chromium",
   "remoteUser": "node",
 
   // Open the editor at http://localhost:5174/admin. Use localhost rather than a container IP,

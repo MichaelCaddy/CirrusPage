@@ -395,9 +395,9 @@ test("tries a template look on the Design page, previews it and publishes", asyn
 
   await page.getByRole("tab", { name: "Layout" }).click();
   await page.getByLabel("Separate pages").check();
-  await page.getByRole("tab", { name: "Colours & background" }).click();
-  await page.getByLabel("Text", { exact: true }).fill("#111111"); // dark text on a dark page
-  await expect(page.getByText("Text may be hard to read on the page background.")).toBeVisible();
+  await page.getByRole("tab", { name: "Fonts & text colours" }).click();
+  await page.getByLabel("Body text colour").fill("#111111"); // dark text on a dark page
+  await expect(page.getByText("Body text may be hard to read on the page background.")).toBeVisible();
   await page.getByRole("button", { name: "Undo changes" }).click();
   await expect(page.getByText("Unsaved changes")).toBeHidden();
 
