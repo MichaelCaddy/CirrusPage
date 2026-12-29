@@ -279,6 +279,14 @@ Resources:
         ThrottlingBurstLimit: 10
         ThrottlingRateLimit: 5
 
+  # The function's logs, kept for 60 days. Named outside /aws/lambda/ so it doesn't clash with the
+  # group Lambda created automatically for instances deployed before this existed.
+  EditorLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/cirruspage/${InstanceName}/editor"
+      RetentionInDays: 60
+
   # Serves the React admin UI and its JSON API from one function (run `npm run build` first).
   EditorFunction:
     Type: AWS::Serverless::Function
@@ -287,6 +295,8 @@ Resources:
       CodeUri: app/dist/lambda/
       Handler: index.handler
       Timeout: 30
+      LoggingConfig:
+        LogGroup: !Ref EditorLogGroup
       Environment:
         Variables:
           USERS_TABLE: !Ref UsersTable

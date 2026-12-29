@@ -2,6 +2,8 @@
 
 A serverless CMS for building and managing a website without writing code. Each installation hosts one website, and everyone with a login edits that same site. Editors work in a React admin app; every publish writes plain static HTML to S3, so the live site costs almost nothing to host and needs no database or running servers.
 
+This was created as a hobby project after receiving multiple requests about website hosting. There are plenty of good free CMS builders out there but most required a server/VM to run on which had constant run costs and I couldn't find a good serverless option. The project is a test to see if a serverless CMS is viable.
+
 This has been created through vibe coding using Claude. I am an AWS Certified Solutions Architect but my background is mainly infrastructure, not Web UI. I've used Claude to be able to explain what I'm after from a front end view and iterate through the designs to get to this stage.
 
 ## How it works
@@ -60,9 +62,199 @@ Deploying needs three things on the computer you deploy from:
 
 - **[AWS SAM CLI](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html)**: `npm run deploy` uses it to build and deploy the stack.
 - **[AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html)**: the easiest way to sign in to AWS, and used by the maintenance commands below.
-- **AWS credentials** for the account to deploy into, for example from `aws configure` or `aws login`. Deploying creates IAM roles, so the credentials need permission to do that.
+- **AWS credentials** for the account to deploy into, for example from `aws configure` or `aws login`, with the permissions in [Permissions for deploying](#permissions-for-deploying).
 
 The dev container (`.devcontainer/`) installs both CLIs automatically when it's built, on Intel/AMD and ARM machines alike, so with it you only need to sign in. Without it, install them with AWS's installers from the links above. Deploy from Linux, macOS, WSL or the dev container: the deploy script doesn't run in the Windows command prompt or PowerShell.
+
+### Permissions for deploying
+
+The policy below covers deploying and updating instances, the `create-user` and `revoke-sessions` scripts, and [removing an instance](#removing-an-instance). Replace `ACCOUNT_ID` with your 12-digit AWS account ID, create it as a customer managed policy in IAM, and attach it to the role or user you deploy with (for example through an IAM Identity Center permission set, or a role you assume in your AWS CLI profile).
+
+It is limited to resources named `cirruspage-*` (and `/cirruspage/*` for parameters and logs) wherever the AWS service allows. CloudFront distributions and API Gateway APIs have generated IDs rather than names, so those statements can't be narrowed further. It works in every region. The last statement is only needed when an instance sets `hostedZoneId`; remove it otherwise.
+
+Treat it as a privileged policy. Because a deploy creates the Lambda's IAM role and its permissions, anyone with this policy can create a `cirruspage-*` role with whatever permissions they choose and run code with it. Only give it to people you'd trust to administer the account. To stop that, add an [IAM permissions boundary](https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_boundaries.html) for the roles it creates.
+
+If a deploy stops with an `AccessDenied` error, the error message (or CloudTrail) names the missing action.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "Stacks",
+      "Effect": "Allow",
+      "Action": [
+        "cloudformation:CreateChangeSet",
+        "cloudformation:DescribeChangeSet",
+        "cloudformation:ExecuteChangeSet",
+        "cloudformation:DeleteChangeSet",
+        "cloudformation:DescribeStacks",
+        "cloudformation:DescribeStackEvents",
+        "cloudformation:DescribeStackResource",
+        "cloudformation:DescribeStackResources",
+        "cloudformation:ListStackResources",
+        "cloudformation:GetTemplate",
+        "cloudformation:DeleteStack"
+      ],
+      "Resource": [
+        "arn:aws:cloudformation:*:ACCOUNT_ID:stack/cirruspage-*/*",
+        "arn:aws:cloudformation:*:ACCOUNT_ID:stack/aws-sam-cli-managed-default/*"
+      ]
+    },
+    {
+      "Sid": "SamTransform",
+      "Effect": "Allow",
+      "Action": "cloudformation:CreateChangeSet",
+      "Resource": "arn:aws:cloudformation:*:aws:transform/Serverless-2016-10-31"
+    },
+    {
+      "Sid": "TemplateChecks",
+      "Effect": "Allow",
+      "Action": ["cloudformation:ValidateTemplate", "cloudformation:GetTemplateSummary", "cloudformation:ListStacks"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "Buckets",
+      "Effect": "Allow",
+      "Action": "s3:*",
+      "Resource": [
+        "arn:aws:s3:::cirruspage-*",
+        "arn:aws:s3:::cirruspage-*/*",
+        "arn:aws:s3:::aws-sam-cli-managed-default-*",
+        "arn:aws:s3:::aws-sam-cli-managed-default-*/*"
+      ]
+    },
+    {
+      "Sid": "Tables",
+      "Effect": "Allow",
+      "Action": "dynamodb:*",
+      "Resource": "arn:aws:dynamodb:*:ACCOUNT_ID:table/cirruspage-*"
+    },
+    {
+      "Sid": "Function",
+      "Effect": "Allow",
+      "Action": "lambda:*",
+      "Resource": "arn:aws:lambda:*:ACCOUNT_ID:function:cirruspage-*"
+    },
+    {
+      "Sid": "LogGroup",
+      "Effect": "Allow",
+      "Action": "logs:*",
+      "Resource": "arn:aws:logs:*:ACCOUNT_ID:log-group:/cirruspage/*"
+    },
+    {
+      "Sid": "Parameters",
+      "Effect": "Allow",
+      "Action": [
+        "ssm:PutParameter",
+        "ssm:GetParameter",
+        "ssm:GetParameters",
+        "ssm:DeleteParameter",
+        "ssm:AddTagsToResource",
+        "ssm:RemoveTagsFromResource",
+        "ssm:ListTagsForResource"
+      ],
+      "Resource": "arn:aws:ssm:*:ACCOUNT_ID:parameter/cirruspage/*"
+    },
+    {
+      "Sid": "ListLogGroupsAndParameters",
+      "Effect": "Allow",
+      "Action": ["logs:DescribeLogGroups", "ssm:DescribeParameters"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "FunctionRole",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateRole",
+        "iam:DeleteRole",
+        "iam:GetRole",
+        "iam:TagRole",
+        "iam:UntagRole",
+        "iam:UpdateAssumeRolePolicy",
+        "iam:PutRolePolicy",
+        "iam:GetRolePolicy",
+        "iam:DeleteRolePolicy",
+        "iam:ListRolePolicies",
+        "iam:ListAttachedRolePolicies"
+      ],
+      "Resource": "arn:aws:iam::ACCOUNT_ID:role/cirruspage-*"
+    },
+    {
+      "Sid": "FunctionRoleLoggingPolicyOnly",
+      "Effect": "Allow",
+      "Action": ["iam:AttachRolePolicy", "iam:DetachRolePolicy"],
+      "Resource": "arn:aws:iam::ACCOUNT_ID:role/cirruspage-*",
+      "Condition": {
+        "ArnEquals": { "iam:PolicyARN": "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole" }
+      }
+    },
+    {
+      "Sid": "PassFunctionRoleToLambdaOnly",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": "arn:aws:iam::ACCOUNT_ID:role/cirruspage-*",
+      "Condition": { "StringEquals": { "iam:PassedToService": "lambda.amazonaws.com" } }
+    },
+    {
+      "Sid": "Api",
+      "Effect": "Allow",
+      "Action": ["apigateway:GET", "apigateway:POST", "apigateway:PUT", "apigateway:PATCH", "apigateway:DELETE"],
+      "Resource": ["arn:aws:apigateway:*::/apis", "arn:aws:apigateway:*::/apis/*", "arn:aws:apigateway:*::/tags/*"]
+    },
+    {
+      "Sid": "Distribution",
+      "Effect": "Allow",
+      "Action": [
+        "cloudfront:CreateDistribution",
+        "cloudfront:GetDistribution",
+        "cloudfront:GetDistributionConfig",
+        "cloudfront:UpdateDistribution",
+        "cloudfront:DeleteDistribution",
+        "cloudfront:TagResource",
+        "cloudfront:UntagResource",
+        "cloudfront:ListTagsForResource",
+        "cloudfront:CreateOriginAccessControl",
+        "cloudfront:GetOriginAccessControl",
+        "cloudfront:GetOriginAccessControlConfig",
+        "cloudfront:UpdateOriginAccessControl",
+        "cloudfront:DeleteOriginAccessControl",
+        "cloudfront:CreateResponseHeadersPolicy",
+        "cloudfront:GetResponseHeadersPolicy",
+        "cloudfront:GetResponseHeadersPolicyConfig",
+        "cloudfront:UpdateResponseHeadersPolicy",
+        "cloudfront:DeleteResponseHeadersPolicy"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "EdgeFunctions",
+      "Effect": "Allow",
+      "Action": [
+        "cloudfront:CreateFunction",
+        "cloudfront:UpdateFunction",
+        "cloudfront:PublishFunction",
+        "cloudfront:DescribeFunction",
+        "cloudfront:GetFunction",
+        "cloudfront:DeleteFunction"
+      ],
+      "Resource": "arn:aws:cloudfront::ACCOUNT_ID:function/cirruspage-*"
+    },
+    {
+      "Sid": "CustomDomainCertificates",
+      "Effect": "Allow",
+      "Action": ["acm:DescribeCertificate", "acm:ListCertificates"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "Route53RecordsOnlyWithHostedZoneId",
+      "Effect": "Allow",
+      "Action": ["route53:ChangeResourceRecordSets", "route53:ListResourceRecordSets", "route53:GetHostedZone", "route53:GetChange"],
+      "Resource": ["arn:aws:route53:::hostedzone/*", "arn:aws:route53:::change/*"]
+    }
+  ]
+}
+```
 
 ### Instances
 
@@ -76,6 +268,7 @@ For an instance called `mysite`:
 | DynamoDB tables | `cirruspage-mysite-users`, `cirruspage-mysite-content` |
 | S3 bucket | `cirruspage-mysite-<account id>-<region>` |
 | Lambda function | `cirruspage-mysite-editor` |
+| Lambda logs (kept 60 days) | `/cirruspage/mysite/editor` |
 | API, CloudFront functions and policies | `cirruspage-mysite-…` |
 | Token signing key (SSM) | `/cirruspage/mysite/jwt-secret` |
 
