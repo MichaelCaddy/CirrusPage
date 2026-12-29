@@ -3,7 +3,13 @@
 ## Core Project Overview
 - **Purpose**: A content management systems that lets you build and manage websites without needing to write code.  It runs on AWS and is designed to be as cheap to run as possible.  This will be used as an AWS hosting environment to allow people to spin up serverless CMS that will operate based on visitor usage and be nearly zero cost if there is no visitors or edits. There should be no RDS or ongoing container costs. 
 - **Tech Stack**: Node.js, DynamoDB, other serverless AWS services as needed
-- **Architecture**: Monorepo split into `/client` and `/server`.
+- **Architecture**: npm workspace monorepo. The app lives in `app/`; `template.yaml` (AWS SAM) at the root defines one instance's AWS resources.
+  - `app/client/`: the React admin app (page editor, design, settings, users)
+  - `app/server/`: the Lambda that serves the admin app and its JSON API, and publishes pages to S3
+  - `app/shared/`: code used by both, including the page renderer (`render.ts`), so the editor preview and published pages always match
+  - `app/dev/`: the local dev server, with in-memory stand-ins for DynamoDB, S3 and the other AWS services
+  - `app/scripts/`: command-line tools for deploying instances and managing users
+  - `app/test/` (Vitest) and `app/e2e/` (Playwright): tests
 
 ## Code Style & Architecture Guidelines
 - Use modern functional components with TypeScript.
@@ -18,4 +24,8 @@
 - **Install dependencies**: `npm install`
 - **Run dev server**: `npm run dev`
 - **Run tests**: `npm run test`
-- **Database migration**: `npm run db:migrate`
+- **Run browser tests**: `npm run test:e2e` (install Chromium once with `npx -w app playwright install --with-deps chromium`)
+- **Type-check and build**: `npm run build`
+- **Deploy an instance**: `npm run deploy -- <instance>` (needs the AWS SAM CLI and AWS credentials)
+- **Add an administrator**: `npm run create-user -- <instance> <email> <password>`
+- **Sign a user out everywhere**: `npm run revoke-sessions -- <instance> <email> [--disable | --enable]`
